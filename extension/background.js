@@ -1,4 +1,4 @@
-import { getSpaces, getActive, setActive, setLastTab, spaceOfGroup, addToSpace, stepSpace, switchSpace, getSettings, saveSettings, sleepWhenReady } from "./core.js";
+import { getSpaces, getActive, setActive, setLastTab, spaceOfGroup, addToSpace, stepSpace, switchSpace, getSettings, saveSettings, sleepWhenReady, resetAll } from "./core.js";
 
 const session = chrome.storage.session;
 
@@ -168,6 +168,13 @@ chrome.storage.onChanged.addListener(async (c, area) => {
   if (n.mode === "window") openDock(); else closeDock();
 });
 
+// Start over runs here, not in the Customize page: that page is a tab in a space, so it gets closed halfway through.
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg !== "resetAll") return;
+  resetAll().then(() => reply(true), (e) => reply(String(e?.message || e)));
+  return true; // reply comes later
+});
+
 // ---------- tabs follow spaces ----------
 // New or stray tabs join the space you're in, like Arc.
 async function adopt(tab) {
@@ -230,9 +237,10 @@ async function restore(winId) {
     chrome.storage.local.get("backup"), getSettings(), getSpaces(), chrome.tabs.query({}),
   ]);
   if (!settings.restoreTabs || !backup) return 0;
-  // Startup and the first new window can both ask for a restore: only the first one runs.
+  // Startup and the first new window both ask for a restore a few seconds apart: only the first one runs.
+  // ponytail: 15 s window; closing everything and reopening later must restore again.
   const { restoreRan } = await session.get("restoreRan");
-  if (restoreRan && Date.now() - restoreRan < 120000) return 0;
+  if (restoreRan && Date.now() - restoreRan < 15000) return 0;
   await session.set({ restoreRan: Date.now() });
   const open = new Map(); // url -> how many are open, so nothing is opened twice
   for (const t of tabs) { const u = t.url || t.pendingUrl; open.set(u, (open.get(u) || 0) + 1); }

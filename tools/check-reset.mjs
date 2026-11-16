@@ -10,7 +10,7 @@ globalThis.chrome = {
   tabGroups: { query: async () => [{ id: 10, title: "Work" }] },
   tabs: { query: async () => tabs, create: async () => tabs.push({ id: 99 }), remove: async (ids) => (tabs = tabs.filter((t) => !ids.includes(t.id))) },
   bookmarks: { getTree: async () => [bm["0"]], getChildren: async (id) => (id === "2" ? bm["0"].children[0].children : id === "9" ? bm["0"].children[0].children[0].children : []),
-    get: async () => [], create: async () => ({}), removeTree: async (id) => (removedTree = id) },
+    get: async () => [], create: async () => ({}), update: async () => {}, removeTree: async (id) => (removedTree = id) },
 };
 store.local = { spaces: [{ id: "a", name: "Work" }], backup: { spaces: {} }, settings: { tint: 50 } };
 store.session = { dock: { id: 5 }, links: {}, "active:1": "a" };

@@ -14,7 +14,7 @@ const ICONS = {
   x: '<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>',
   minus: '<path d="M4.5 8h7"/>',
   more: '<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
-  sliders: '<path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.6" fill="var(--bg)"/><circle cx="10.5" cy="11" r="1.6" fill="var(--bg)"/>',
+  gear: '<path stroke-linejoin="round" d="M13.99 6.41L13.99 9.59L12.29 9.92L12.39 9.68L13.36 11.11L11.11 13.36L9.68 12.39L9.92 12.29L9.59 13.99L6.41 13.99L6.08 12.29L6.32 12.39L4.89 13.36L2.64 11.11L3.61 9.68L3.71 9.92L2.01 9.59L2.01 6.41L3.71 6.08L3.61 6.32L2.64 4.89L4.89 2.64L6.32 3.61L6.08 3.71L6.41 2.01L9.59 2.01L9.92 3.71L9.68 3.61L11.11 2.64L13.36 4.89L12.39 6.32L12.29 6.08z"/><circle cx="8" cy="8" r="2"/>',
   sound: '<path d="M3 6.2h2.2L8 3.5v9L5.2 9.8H3z"/><path d="M10.6 5.6a3.4 3.4 0 0 1 0 4.8"/>',
   muted: '<path d="M3 6.2h2.2L8 3.5v9L5.2 9.8H3z"/><path d="m10.5 6.3 3 3.4M13.5 6.3l-3 3.4"/>',
   link: '<path d="M6.8 9.2a2.8 2.8 0 0 0 4 0l1.9-1.9a2.8 2.8 0 0 0-4-4l-.8.8"/><path d="M9.2 6.8a2.8 2.8 0 0 0-4 0L3.3 8.7a2.8 2.8 0 0 0 4 4l.8-.8"/>',
@@ -84,7 +84,9 @@ const linkOf = (tabId) => Object.keys(links).find((k) => links[k] === tabId);
 
 // All reads and writes run one after another, so a render never sees half-finished changes.
 let chain = Promise.resolve();
-const serial = (fn) => (chain = chain.then(fn).catch((e) => console.error(e)));
+// A tab, window or group closed between a render and a click: the redraw that follows already fixes the view.
+const gone = (e) => /^No (tab|window|group) with id/.test(e?.message);
+const serial = (fn) => (chain = chain.then(fn).catch((e) => gone(e) || console.error(e)));
 let timer;
 function queue() { clearTimeout(timer); timer = setTimeout(() => serial(async () => { await load(); render(); }), 50); }
 const act = (fn) => serial(fn).then(queue);
@@ -653,7 +655,7 @@ const LIB = [
   ["downloads", "Downloads", "download"],
   ["archive", "Archived Tabs", "box"],
   ["spaces", "Spaces", "stack"],
-  ["customize", "Customize", "sliders"],
+  ["customize", "Customize", "gear"],
 ];
 let libView = "downloads";
 function openLib(view = libView) {
@@ -898,7 +900,7 @@ pq.addEventListener("keydown", (e) => {
 pal.addEventListener("mousedown", (e) => { if (e.target === pal) closePalette(); });
 
 // ---------- wiring ----------
-for (const [id, name] of [["back", "back"], ["fwd", "fwd"], ["reload", "reload"], ["copy", "link"], ["spacemenu", "more"], ["library", "box"], ["addspace", "plus"]]) {
+for (const [id, name] of [["back", "back"], ["fwd", "fwd"], ["reload", "reload"], ["copy", "link"], ["spacemenu", "more"], ["library", "gear"], ["addspace", "plus"]]) {
   $("#" + id).innerHTML = svg(name);
 }
 $("#psearch").innerHTML = svg("search");

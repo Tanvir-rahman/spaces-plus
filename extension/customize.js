@@ -106,7 +106,7 @@ const SECTIONS = [
         if (!ok) return;
         e.target.disabled = true;
         e.target.textContent = "Clearing…";
-        await core.resetAll();
+        await chrome.runtime.sendMessage("resetAll").catch(() => {}); // this page may be closed by it
         e.target.textContent = "Done";
       }] },
   ]],
