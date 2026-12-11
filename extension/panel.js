@@ -11,7 +11,18 @@ if (window.top !== window && (!overlay || (await core.getSettings()).mode !== "o
   document.documentElement.style.display = "none";
   await new Promise(() => {});
 }
-if (overlay) document.body.classList.add("overlay");
+if (overlay) {
+  document.body.classList.add("overlay");
+  // Paint the last theme colour immediately so dark/custom spaces don't flash light before load().
+  chrome.storage.local.get("overlayTheme").then(({ overlayTheme: th }) => {
+    if (!th) return;
+    const root = document.documentElement;
+    root.classList.toggle("dark", !!th.dark);
+    if (th.bg) root.style.setProperty("--bg", th.bg);
+    if (th.bg2) root.style.setProperty("--bg2", th.bg2);
+    document.body.classList.toggle("gradient", !!th.gradient);
+  }).catch(() => {});
+}
 
 // ---------- tiny helpers ----------
 const ICONS = {
@@ -121,7 +132,7 @@ function queue() {
   waiting ||= Date.now();
   timer = setTimeout(() => { waiting = 0; serial(async () => { await load(); render(); }); }, Date.now() - waiting > 250 ? 0 : 50);
 }
-if (overlay) document.addEventListener("visibilitychange", () => { if (!document.hidden) queue(); });
+if (overlay) document.addEventListener("visibilitychange", () => { if (!document.hidden) serial(async () => { await load(); render(); }); });
 const act = (fn) => serial(fn).then(queue);
 // Opening something from the floating window hands keyboard focus back to the page.
 // Not while a name is being typed: taking focus away would end the rename.
@@ -183,13 +194,18 @@ function applyLook() {
   const base = isDark ? "#1b1a1f" : "#ffffff";
   const t = isDark ? st.tint * 0.6 : st.tint;
   const mix = (p) => `color-mix(in srgb, ${hex} ${Math.max(0, Math.min(100, p))}%, ${base})`;
+  const bg = own ? st.bgColor : mix(t);
+  const bg2 = own ? `color-mix(in srgb, ${st.bgColor} 82%, ${isDark ? "#000" : "#fff"})` : mix(t * 0.4);
   root.classList.toggle("dark", isDark);
   for (const [k, v] of Object.entries({
-    "--bg": own ? st.bgColor : mix(t), "--bg2": own ? `color-mix(in srgb, ${st.bgColor} 82%, ${isDark ? "#000" : "#fff"})` : mix(t * 0.4), "--accent": hex,
+    "--bg": bg, "--bg2": bg2, "--accent": hex,
     "--fs": st.fontSize + "px", "--row": st.rowHeight + "px", "--fav": st.favSize + "px",
     "--r": st.radius + "px", "--pad": st.pad + "px",
   })) root.style.setProperty(k, v);
   b.classList.toggle("gradient", st.background === "gradient");
+  if (overlay && changed("overlayTheme", [bg, bg2, isDark, st.background === "gradient"])) {
+    chrome.storage.local.set({ overlayTheme: { bg, bg2, dark: isDark, gradient: st.background === "gradient" } }).catch(() => {});
+  }
   for (const [k, name] of Object.entries(SHOW)) b.classList.toggle("hide-" + name, !st[k]);
   b.dataset.dock = st.dockStyle;
 }
@@ -1314,4 +1330,5 @@ if (docked) {
     if (w) { winId = w.id; queue(); }
   });
 } else winId = (await chrome.windows.getCurrent()).id;
-queue();
+if (overlay) serial(async () => { await load(); render(); });
+else queue();

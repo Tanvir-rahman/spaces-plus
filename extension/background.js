@@ -12,7 +12,7 @@ async function applyMode() {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: mode === "panel" });
   if (mode === "overlay" && await chrome.permissions.contains({ origins: ["<all_urls>"] })) {
     const reg = await chrome.scripting.getRegisteredContentScripts({ ids: ["spaces-plus-overlay"] }).catch(() => []);
-    if (!reg.length) await enableOverlay();
+    if (!reg.length || reg[0].runAt !== "document_start") await enableOverlay();
   }
 }
 applyMode();
