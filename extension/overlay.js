@@ -5,12 +5,13 @@
   window.__spOverlay = true;
 
   const PANEL_URL = chrome.runtime.getURL("panel.html?overlay=1");
+  const OPEN_MS = 150;
   const HIDE_MS = 280;
-  let open = false, pinned = false, loaded = false, hideTimer = 0;
+  let open = false, pinned = false, loaded = false, openTimer = 0, hideTimer = 0;
 
   const host = document.createElement("spaces-plus-overlay");
   host.style.cssText = "all:initial!important;position:fixed!important;inset:0 auto 0 0!important;width:0!important;height:100vh!important;z-index:2147483647!important;pointer-events:none!important;display:block!important;";
-  const shadow = host.attachShadow({ mode: "open" });
+  const shadow = host.attachShadow({ mode: "closed" });
 
   const style = document.createElement("style");
   style.textContent = `
@@ -67,21 +68,32 @@
     const px = Math.max(48, Math.min(520, Number(w) || 240));
     wrap.style.setProperty("--w", px + "px");
   }
-  function show() {
+  // Leaving past the viewport's left edge (e.g. onto Chrome's vertical tab strip) should not close the overlay.
+  const leftEdge = (e) => e.clientX <= 0 || (!e.relatedTarget && e.clientX <= 4);
+  function clearHide() {
     clearTimeout(hideTimer);
+    hideTimer = 0;
+  }
+  function openSoon() {
+    clearTimeout(openTimer);
+    openTimer = setTimeout(show, OPEN_MS);
+  }
+  function show() {
+    clearTimeout(openTimer);
+    clearHide();
     if (!loaded) { frame.src = PANEL_URL; loaded = true; }
     open = true;
     wrap.classList.add("open");
   }
   function hide() {
-    clearTimeout(hideTimer);
+    clearTimeout(openTimer);
+    clearHide();
     if (pinned) return;
     open = false;
     wrap.classList.remove("open");
   }
   function hideSoon() {
-    if (pinned) return;
-    clearTimeout(hideTimer);
+    if (pinned || hideTimer) return;
     hideTimer = setTimeout(hide, HIDE_MS);
   }
   function applyPinned(v) {
@@ -91,15 +103,25 @@
     if (pinned) show();
   }
 
-  hot.addEventListener("mouseenter", show);
-  hot.addEventListener("mouseleave", (e) => { if (!wrap.contains(e.relatedTarget)) hideSoon(); });
-  wrap.addEventListener("mouseenter", () => clearTimeout(hideTimer));
-  wrap.addEventListener("mouseleave", hideSoon);
+  hot.addEventListener("mouseenter", () => { if (open) clearHide(); else openSoon(); });
+  hot.addEventListener("mouseleave", (e) => {
+    clearTimeout(openTimer);
+    if (open && !wrap.contains(e.relatedTarget) && !leftEdge(e)) hideSoon();
+  });
+  wrap.addEventListener("mouseenter", clearHide);
+  wrap.addEventListener("mouseleave", (e) => { if (!leftEdge(e)) hideSoon(); });
   pin.addEventListener("click", () => {
     applyPinned(!pinned);
     chrome.storage.local.set({ overlayPinned: pinned }).catch(() => {});
   });
 
+  // Moving over the page closes an unpinned overlay even if the pointer re-entered from outside via the iframe.
+  const onMove = (e) => {
+    if (!open || pinned) return;
+    if (e.target === host) clearHide();
+    else if (e.clientX > 0) hideSoon();
+  };
+  const onDown = (e) => { if (open && !pinned && e.target !== host) hide(); };
   const onVis = () => { if (document.hidden && !pinned) hide(); };
   const onFs = () => host.style.setProperty("display", document.fullscreenElement ? "none" : "block", "important");
   const onStorage = (c, area) => {
@@ -123,7 +145,10 @@
   };
 
   function destroy() {
-    clearTimeout(hideTimer);
+    clearTimeout(openTimer);
+    clearHide();
+    document.removeEventListener("mousemove", onMove);
+    document.removeEventListener("pointerdown", onDown, true);
     document.removeEventListener("visibilitychange", onVis);
     document.removeEventListener("fullscreenchange", onFs);
     chrome.storage.onChanged.removeListener(onStorage);
@@ -136,6 +161,8 @@
     if (settings?.mode !== "overlay") { window.__spOverlay = false; return; }
     setWidth(settings.dockWidth);
     applyPinned(overlayPinned);
+    document.addEventListener("mousemove", onMove, { passive: true });
+    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("visibilitychange", onVis);
     document.addEventListener("fullscreenchange", onFs);
     chrome.storage.onChanged.addListener(onStorage);

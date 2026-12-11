@@ -5,6 +5,12 @@ const $ = (s) => document.querySelector(s);
 const sysDark = matchMedia("(prefers-color-scheme: dark)");
 const docked = new URLSearchParams(location.search).has("dock"); // running in the floating window
 const overlay = new URLSearchParams(location.search).has("overlay"); // running inside a page overlay iframe
+// When framed by a page, only run in overlay mode so sites cannot embed or clickjack the sidebar.
+if (window.top !== window && (!overlay || (await core.getSettings()).mode !== "overlay")) {
+  document.body.replaceChildren();
+  document.documentElement.style.display = "none";
+  await new Promise(() => {});
+}
 if (overlay) document.body.classList.add("overlay");
 
 // ---------- tiny helpers ----------
