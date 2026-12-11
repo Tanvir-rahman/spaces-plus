@@ -8,7 +8,7 @@
   const OPEN_MS = 150;
   const HIDE_MS = 280;
   let open = false, pinned = false, loaded = false, width = 240, push = true, savedPush = null;
-  let openTimer = 0, hideTimer = 0, rafFixed = 0, mutating = false, observer = null;
+  let openTimer = 0, hideTimer = 0, rafFixed = 0, observer = null;
   const pushedFixed = new Map(); // element -> { orig: [prop, val, pri][], ml: number, left: number, span: boolean }
   const pendingFixed = new Set();
 
@@ -85,10 +85,7 @@
     cancelAnimationFrame(rafFixed);
     rafFixed = 0;
     pendingFixed.clear();
-    mutating = true;
-    try {
-      for (const [el, rec] of [...pushedFixed]) restoreFixed(el, rec);
-    } finally { mutating = false; }
+    for (const [el, rec] of [...pushedFixed]) restoreFixed(el, rec);
   }
   function checkFixedEl(el, vw) {
     if (!(el instanceof Element) || el === host || pushedFixed.has(el) || el instanceof SVGElement) return;
@@ -109,26 +106,24 @@
   // O(k) re-check of already-tracked fixed elements (used on scroll, resize, and width changes).
   function recheckFixed() {
     if (!pushActive()) return clearFixed();
-    mutating = true;
     try {
       for (const [el, rec] of [...pushedFixed]) {
         if (!el.isConnected || getComputedStyle(el).position !== "fixed") restoreFixed(el, rec);
         else applyFixedStyle(el, rec);
       }
-    } finally { mutating = false; }
+    } finally { observer?.takeRecords(); }
   }
   function flushFixed() {
     rafFixed = 0;
     if (!pushActive()) return clearFixed();
     const vw = window.innerWidth;
-    mutating = true;
     try {
       for (const [el, rec] of [...pushedFixed]) {
         if (!el.isConnected || getComputedStyle(el).position !== "fixed") restoreFixed(el, rec);
       }
       for (const el of pendingFixed) if (el.isConnected) checkFixedEl(el, vw);
       pendingFixed.clear();
-    } finally { mutating = false; }
+    } finally { observer?.takeRecords(); }
   }
   function scheduleFixed() {
     if (!rafFixed && pushActive()) rafFixed = requestAnimationFrame(flushFixed);
@@ -136,7 +131,7 @@
   function startObserver() {
     if (observer || !document.body || !pushActive()) return;
     observer = new MutationObserver((list) => {
-      if (mutating || !pushActive()) return;
+      if (!pushActive()) return;
       for (const m of list) {
         if (m.type === "attributes") {
           if (m.target instanceof Element && m.target !== host) pendingFixed.add(m.target);
@@ -158,14 +153,13 @@
     if (!document.body) return;
     startObserver();
     const vw = window.innerWidth;
-    mutating = true;
     try {
       for (const [el, rec] of [...pushedFixed]) {
         if (!el.isConnected || getComputedStyle(el).position !== "fixed") restoreFixed(el, rec);
         else applyFixedStyle(el, rec);
       }
       for (const el of document.body.querySelectorAll("*")) checkFixedEl(el, vw);
-    } finally { mutating = false; }
+    } finally { observer?.takeRecords(); }
   }
   // Shift the page right while pinned so the sidebar doesn't cover page content.
   // position:relative on <html> also shifts top-level position:absolute elements (e.g. search headers).
