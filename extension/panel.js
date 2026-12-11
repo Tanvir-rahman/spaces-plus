@@ -116,10 +116,12 @@ let timer, waiting = 0;
 // Redraw 50 ms after things go quiet. Events can keep coming for as long as a page loads or
 // animates its title, so a redraw is never put off for more than a quarter of a second.
 function queue() {
+  if (overlay && document.hidden) return;
   clearTimeout(timer);
   waiting ||= Date.now();
   timer = setTimeout(() => { waiting = 0; serial(async () => { await load(); render(); }); }, Date.now() - waiting > 250 ? 0 : 50);
 }
+if (overlay) document.addEventListener("visibilitychange", () => { if (!document.hidden) queue(); });
 const act = (fn) => serial(fn).then(queue);
 // Opening something from the floating window hands keyboard focus back to the page.
 // Not while a name is being typed: taking focus away would end the rename.
@@ -449,12 +451,13 @@ function badge(space, id) {
 
 // ---------- actions ----------
 function go(space, dir) {
-  if (space.id === active.id) return;
+  if (!overlay && space.id === active.id) return;
   const main = $("#main");
   const d = dir ?? Math.sign(spaces.indexOf(space) - spaces.indexOf(active));
   main.classList.remove("slide-l", "slide-r");
   void main.offsetWidth;
   main.classList.add(d > 0 ? "slide-l" : "slide-r");
+  if (overlay) return chrome.runtime.sendMessage({ type: "switchSpace", winId, space }).catch(() => {});
   act(() => core.switchSpace(winId, space));
 }
 

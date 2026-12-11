@@ -189,11 +189,51 @@ chrome.permissions.onRemoved.addListener(async () => {
   await saveSettings({ ...s, mode: "window" });
 });
 
+// Overlay continuity: remember windows where the overlay is open so switching tabs/spaces keeps it open.
+const OVERLAY_TTL = 3000;
+const overlayWins = new Map(); // winId -> timestamp
+const loadOverlayWins = async () => {
+  if (overlayWins.size) return;
+  const saved = (await session.get("overlayWins")).overlayWins || {};
+  for (const [k, v] of Object.entries(saved)) overlayWins.set(+k, v);
+};
+const saveOverlayWins = () => session.set({ overlayWins: Object.fromEntries(overlayWins) }).catch(() => {});
+
 // Start over runs here, not in the Customize page: that page is a tab in a space, so it gets closed halfway through.
+// Overlay space switches and continuity messages also run here so backgrounding the source tab cannot interrupt them.
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg !== "resetAll") return;
-  resetAll().then(() => reply(true), (e) => reply(String(e?.message || e)));
-  return true; // reply comes later
+  if (msg === "resetAll") {
+    resetAll().then(() => reply(true), (e) => reply(String(e?.message || e)));
+    return true; // reply comes later
+  }
+  if (msg === "shouldOpenOverlay") {
+    loadOverlayWins().then(() => {
+      const w = sender.tab?.windowId;
+      const ts = w != null ? overlayWins.get(w) : 0;
+      reply(!!(sender.tab?.active && ts && Date.now() - ts < OVERLAY_TTL));
+    });
+    return true;
+  }
+  if (msg?.type === "overlayOpen") {
+    const w = sender.tab?.windowId;
+    if (w != null) {
+      loadOverlayWins().then(() => {
+        if (msg.open) overlayWins.set(w, Date.now());
+        else overlayWins.delete(w);
+        saveOverlayWins();
+      });
+    }
+    return;
+  }
+  if (msg?.type === "switchSpace") {
+    const w = msg.winId ?? sender.tab?.windowId;
+    loadOverlayWins().then(async () => {
+      if (w != null) { overlayWins.set(w, Date.now()); saveOverlayWins(); }
+      await switchSpace(w, msg.space);
+      reply(true);
+    }).catch((e) => reply(String(e?.message || e)));
+    return true;
+  }
 });
 
 // ---------- tabs follow spaces ----------
@@ -213,6 +253,12 @@ chrome.tabs.onCreated.addListener((created) => {
 // Clicking a tab in Chrome's tab strip moves you to its space.
 chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
   if (Date.now() - tidied > 10 * 60e3) tidySoon(3000);
+  await loadOverlayWins();
+  if (overlayWins.has(windowId)) {
+    overlayWins.set(windowId, Date.now());
+    saveOverlayWins();
+    chrome.tabs.sendMessage(tabId, "openOverlay").catch(() => {});
+  }
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   const space = tab && await spaceOfGroup(tab.groupId);
   if (!space) return setTimeout(async () => adopt(await chrome.tabs.get(tabId).catch(() => null)), 400);

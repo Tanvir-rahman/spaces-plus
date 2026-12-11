@@ -64,7 +64,7 @@ const OVERLAY_ID = "spaces-plus-overlay";
 export async function enableOverlay() {
   await chrome.scripting.unregisterContentScripts({ ids: [OVERLAY_ID] }).catch(() => {});
   await chrome.scripting.registerContentScripts([{
-    id: OVERLAY_ID, matches: ["<all_urls>"], js: ["overlay.js"], runAt: "document_idle", persistAcrossSessions: true,
+    id: OVERLAY_ID, matches: ["<all_urls>"], js: ["overlay.js"], runAt: "document_end", persistAcrossSessions: true,
   }]);
   for (const t of await chrome.tabs.query({})) {
     if (t.id && /^(https?|file):/.test(t.url || "")) {

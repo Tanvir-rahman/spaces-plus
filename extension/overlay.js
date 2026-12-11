@@ -7,7 +7,7 @@
   const PANEL_URL = chrome.runtime.getURL("panel.html?overlay=1");
   const OPEN_MS = 150;
   const HIDE_MS = 280;
-  let open = false, pinned = false, loaded = false, openTimer = 0, hideTimer = 0;
+  let open = false, pinned = false, loaded = false, width = 240, openTimer = 0, hideTimer = 0;
 
   const host = document.createElement("spaces-plus-overlay");
   host.style.cssText = "all:initial!important;position:fixed!important;inset:0 auto 0 0!important;width:0!important;height:100vh!important;z-index:2147483647!important;pointer-events:none!important;display:block!important;";
@@ -26,6 +26,7 @@
       transform: translateX(0); pointer-events: auto;
       box-shadow: 4px 0 24px rgba(0, 0, 0, .24), 1px 0 0 rgba(0, 0, 0, .08);
     }
+    .wrap.instant { transition: none; }
     iframe { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
     .pin {
       position: absolute; top: 12px; left: 100%; width: 22px; height: 28px;
@@ -65,11 +66,12 @@
   shadow.append(style, hot, wrap);
 
   function setWidth(w) {
-    const px = Math.max(48, Math.min(520, Number(w) || 240));
-    wrap.style.setProperty("--w", px + "px");
+    width = Math.max(48, Math.min(520, Number(w) || 240));
+    wrap.style.setProperty("--w", width + "px");
   }
   // Leaving past the viewport's left edge (e.g. onto Chrome's vertical tab strip) should not close the overlay.
   const leftEdge = (e) => e.clientX <= 0 || (!e.relatedTarget && e.clientX <= 4);
+  const reportOpen = (v) => chrome.runtime.sendMessage({ type: "overlayOpen", open: v }).catch(() => {});
   function clearHide() {
     clearTimeout(hideTimer);
     hideTimer = 0;
@@ -78,18 +80,23 @@
     clearTimeout(openTimer);
     openTimer = setTimeout(show, OPEN_MS);
   }
-  function show() {
+  function show(instant = false) {
     clearTimeout(openTimer);
     clearHide();
     if (!loaded) { frame.src = PANEL_URL; loaded = true; }
-    open = true;
-    wrap.classList.add("open");
+    if (instant && !open) {
+      wrap.classList.add("instant");
+      wrap.classList.add("open");
+      void wrap.offsetWidth;
+      wrap.classList.remove("instant");
+    } else wrap.classList.add("open");
+    if (!open) { open = true; reportOpen(true); }
   }
-  function hide() {
+  function hide(silent = false) {
     clearTimeout(openTimer);
     clearHide();
     if (pinned) return;
-    open = false;
+    if (open) { open = false; if (!silent) reportOpen(false); }
     wrap.classList.remove("open");
   }
   function hideSoon() {
@@ -116,13 +123,14 @@
   });
 
   // Moving over the page closes an unpinned overlay even if the pointer re-entered from outside via the iframe.
+  // Ignore pointer positions inside the sidebar's width so moving right during the slide-in transition does not cancel clicks.
   const onMove = (e) => {
     if (!open || pinned) return;
-    if (e.target === host) clearHide();
-    else if (e.clientX > 0) hideSoon();
+    if (e.target === host || e.clientX <= width) clearHide();
+    else hideSoon();
   };
-  const onDown = (e) => { if (open && !pinned && e.target !== host) hide(); };
-  const onVis = () => { if (document.hidden && !pinned) hide(); };
+  const onDown = (e) => { if (open && !pinned && e.target !== host && e.clientX > width) hide(); };
+  const onVis = () => { if (document.hidden && !pinned) hide(true); };
   const onFs = () => host.style.setProperty("display", document.fullscreenElement ? "none" : "block", "important");
   const onStorage = (c, area) => {
     if (area !== "local") return;
@@ -137,6 +145,7 @@
     }
   };
   const onMsg = (msg) => {
+    if (msg === "openOverlay") return show(true);
     if (msg !== "toggleOverlay") return;
     if (open) {
       if (pinned) { applyPinned(false); chrome.storage.local.set({ overlayPinned: false }).catch(() => {}); }
@@ -169,5 +178,8 @@
     chrome.runtime.onMessage.addListener(onMsg);
     onFs();
     document.documentElement.append(host);
+    if (!pinned && !document.hidden) {
+      chrome.runtime.sendMessage("shouldOpenOverlay").then((yes) => { if (yes) show(true); }).catch(() => {});
+    }
   }).catch(() => { window.__spOverlay = false; });
 })();
