@@ -8,8 +8,9 @@
   const OPEN_MS = 150;
   const HIDE_MS = 280;
   let open = false, pinned = false, loaded = false, width = 240, push = true, savedPush = null;
-  let openTimer = 0, hideTimer = 0, fixedTimer = 0;
-  const pushedFixed = new Map(); // element -> { orig: [prop, val, pri][], left: number, span: boolean }
+  let openTimer = 0, hideTimer = 0, rafFixed = 0, mutating = false, observer = null;
+  const pushedFixed = new Map(); // element -> { orig: [prop, val, pri][], ml: number, left: number, span: boolean }
+  const pendingFixed = new Set();
 
   const host = document.createElement("spaces-plus-overlay");
   host.style.cssText = "all:initial!important;position:fixed!important;inset:0 auto 0 0!important;width:0!important;height:100vh!important;z-index:2147483647!important;pointer-events:none!important;display:block!important;";
@@ -70,71 +71,118 @@
   function applyTheme(th) {
     if (th?.bg) wrap.style.background = th.bg;
   }
+  const pushActive = () => pinned && push && !document.fullscreenElement;
+  function applyFixedStyle(el, rec) {
+    el.style.setProperty("margin-left", (rec.ml + width) + "px", "important");
+    if (rec.span) el.style.setProperty("max-width", `calc(100% - ${rec.left + width}px)`, "important");
+  }
   function restoreFixed(el, rec) {
     for (const [p, v, pri] of rec.orig) v ? el.style.setProperty(p, v, pri) : el.style.removeProperty(p);
     pushedFixed.delete(el);
   }
   function clearFixed() {
-    clearTimeout(fixedTimer);
-    fixedTimer = 0;
-    for (const [el, rec] of [...pushedFixed]) restoreFixed(el, rec);
+    if (observer) { observer.disconnect(); observer = null; }
+    cancelAnimationFrame(rafFixed);
+    rafFixed = 0;
+    pendingFixed.clear();
+    mutating = true;
+    try {
+      for (const [el, rec] of [...pushedFixed]) restoreFixed(el, rec);
+    } finally { mutating = false; }
   }
-  // Shift visible position:fixed elements sitting under the pinned sidebar (e.g. sticky headers, left guides).
-  function syncFixed() {
-    fixedTimer = 0;
-    if (!(pinned && push && !document.fullscreenElement)) return clearFixed();
-    if (!document.body) return;
+  function checkFixedEl(el, vw) {
+    if (!(el instanceof Element) || el === host || pushedFixed.has(el) || el instanceof SVGElement) return;
+    const s = getComputedStyle(el);
+    if (s.position !== "fixed" || s.display === "none" || s.visibility === "hidden" || s.opacity === "0") return;
+    for (let anc = el.parentElement; anc; anc = anc.parentElement) if (pushedFixed.has(anc)) return;
+    const r = el.getBoundingClientRect();
+    if (r.width < 10 || r.height < 10 || r.right <= 0 || r.left >= width - 1) return;
+    const rec = {
+      orig: ["margin-left", "max-width"].map((p) => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]),
+      ml: parseFloat(s.marginLeft) || 0,
+      left: Math.max(0, Math.round(r.left)),
+      span: r.right >= vw - 5,
+    };
+    pushedFixed.set(el, rec);
+    applyFixedStyle(el, rec);
+  }
+  // O(k) re-check of already-tracked fixed elements (used on scroll, resize, and width changes).
+  function recheckFixed() {
+    if (!pushActive()) return clearFixed();
+    mutating = true;
+    try {
+      for (const [el, rec] of [...pushedFixed]) {
+        if (!el.isConnected || getComputedStyle(el).position !== "fixed") restoreFixed(el, rec);
+        else applyFixedStyle(el, rec);
+      }
+    } finally { mutating = false; }
+  }
+  function flushFixed() {
+    rafFixed = 0;
+    if (!pushActive()) return clearFixed();
     const vw = window.innerWidth;
-    for (const [el, rec] of [...pushedFixed]) {
-      if (!el.isConnected || getComputedStyle(el).position !== "fixed") restoreFixed(el, rec);
-      else {
-        const l = rec.left + width;
-        el.style.setProperty("left", l + "px", "important");
-        if (rec.span) {
-          el.style.setProperty("width", `calc(100% - ${l}px)`, "important");
-          el.style.setProperty("max-width", `calc(100% - ${l}px)`, "important");
+    mutating = true;
+    try {
+      for (const [el, rec] of [...pushedFixed]) {
+        if (!el.isConnected || getComputedStyle(el).position !== "fixed") restoreFixed(el, rec);
+      }
+      for (const el of pendingFixed) if (el.isConnected) checkFixedEl(el, vw);
+      pendingFixed.clear();
+    } finally { mutating = false; }
+  }
+  function scheduleFixed() {
+    if (!rafFixed && pushActive()) rafFixed = requestAnimationFrame(flushFixed);
+  }
+  function startObserver() {
+    if (observer || !document.body || !pushActive()) return;
+    observer = new MutationObserver((list) => {
+      if (mutating || !pushActive()) return;
+      for (const m of list) {
+        if (m.type === "attributes") {
+          if (m.target instanceof Element && m.target !== host) pendingFixed.add(m.target);
+        } else {
+          for (const n of m.addedNodes) {
+            if (!(n instanceof Element) || n === host || n instanceof SVGElement) continue;
+            pendingFixed.add(n);
+            if (n.childElementCount) for (const c of n.querySelectorAll("*")) if (!(c instanceof SVGElement)) pendingFixed.add(c);
+          }
         }
       }
-    }
-    for (const el of document.body.querySelectorAll("*")) {
-      if (el === host || pushedFixed.has(el) || el instanceof SVGElement) continue;
-      const s = getComputedStyle(el);
-      if (s.position !== "fixed" || s.display === "none" || s.visibility === "hidden" || s.opacity === "0") continue;
-      let anc = el.parentElement, skip = false;
-      while (anc) { if (pushedFixed.has(anc)) { skip = true; break; } anc = anc.parentElement; }
-      if (skip) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width < 10 || r.height < 10 || r.right <= 0 || r.left >= width - 1) continue;
-      const origLeft = Math.max(0, Math.round(r.left));
-      const span = r.right >= vw - 5;
-      const orig = ["left", "width", "max-width"].map((p) => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]);
-      pushedFixed.set(el, { orig, left: origLeft, span });
-      const l = origLeft + width;
-      el.style.setProperty("left", l + "px", "important");
-      if (span) {
-        el.style.setProperty("width", `calc(100% - ${l}px)`, "important");
-        el.style.setProperty("max-width", `calc(100% - ${l}px)`, "important");
-      }
-    }
+      if (pendingFixed.size) scheduleFixed();
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open", "opened"] });
   }
-  function syncFixedSoon() {
-    if (fixedTimer || !(pinned && push && !document.fullscreenElement)) return;
-    fixedTimer = setTimeout(syncFixed, 150);
+  // Full DOM scan runs only on initial push activation, DOMContentLoaded, and load; scroll/mutations stay incremental.
+  function scanFixed() {
+    if (!pushActive()) return clearFixed();
+    if (!document.body) return;
+    startObserver();
+    const vw = window.innerWidth;
+    mutating = true;
+    try {
+      for (const [el, rec] of [...pushedFixed]) {
+        if (!el.isConnected || getComputedStyle(el).position !== "fixed") restoreFixed(el, rec);
+        else applyFixedStyle(el, rec);
+      }
+      for (const el of document.body.querySelectorAll("*")) checkFixedEl(el, vw);
+    } finally { mutating = false; }
   }
   // Shift the page right while pinned so the sidebar doesn't cover page content.
   // position:relative on <html> also shifts top-level position:absolute elements (e.g. search headers).
-  function applyPush() {
+  function applyPush(fullScan = false) {
     const root = document.documentElement;
     if (!root) return;
-    if (pinned && push && !document.fullscreenElement) {
-      if (!savedPush) {
+    if (pushActive()) {
+      const fresh = !savedPush;
+      if (fresh) {
         savedPush = ["position", "margin-left", "width", "box-sizing"].map((p) => [p, root.style.getPropertyValue(p), root.style.getPropertyPriority(p)]);
       }
       root.style.setProperty("position", "relative", "important");
       root.style.setProperty("margin-left", width + "px", "important");
       root.style.setProperty("width", `calc(100% - ${width}px)`, "important");
       root.style.setProperty("box-sizing", "border-box", "important");
-      syncFixed();
+      if (fresh || fullScan) scanFixed();
+      else recheckFixed();
     } else {
       if (savedPush) {
         for (const [p, v, pri] of savedPush) v ? root.style.setProperty(p, v, pri) : root.style.removeProperty(p);
@@ -217,8 +265,10 @@
   };
   const onReady = () => {
     if (document.documentElement && !host.isConnected) document.documentElement.append(host);
-    applyPush();
+    applyPush(true);
   };
+  const onLoad = () => { if (pushActive()) scanFixed(); };
+  const onScrollResize = () => { if (pushedFixed.size) scheduleFixed(); };
   const onPageshow = (e) => {
     if (!e.persisted) return;
     chrome.storage.local.get(["settings", "overlayPinned", "overlayTheme"]).then(({ settings, overlayPinned, overlayTheme }) => {
@@ -265,9 +315,9 @@
     document.removeEventListener("visibilitychange", onVis);
     document.removeEventListener("fullscreenchange", onFs);
     document.removeEventListener("DOMContentLoaded", onReady);
-    window.removeEventListener("load", syncFixedSoon);
-    window.removeEventListener("scroll", syncFixedSoon);
-    window.removeEventListener("resize", syncFixedSoon);
+    window.removeEventListener("load", onLoad);
+    window.removeEventListener("scroll", onScrollResize);
+    window.removeEventListener("resize", onScrollResize);
     window.removeEventListener("pageshow", onPageshow);
     chrome.storage.onChanged.removeListener(onStorage);
     chrome.runtime.onMessage.removeListener(onMsg);
@@ -286,9 +336,9 @@
     document.addEventListener("visibilitychange", onVis);
     document.addEventListener("fullscreenchange", onFs);
     document.addEventListener("DOMContentLoaded", onReady);
-    window.addEventListener("load", syncFixedSoon, { passive: true });
-    window.addEventListener("scroll", syncFixedSoon, { passive: true });
-    window.addEventListener("resize", syncFixedSoon, { passive: true });
+    window.addEventListener("load", onLoad, { passive: true });
+    window.addEventListener("scroll", onScrollResize, { passive: true });
+    window.addEventListener("resize", onScrollResize, { passive: true });
     window.addEventListener("pageshow", onPageshow);
     chrome.storage.onChanged.addListener(onStorage);
     chrome.runtime.onMessage.addListener(onMsg);
