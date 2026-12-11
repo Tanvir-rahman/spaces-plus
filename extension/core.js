@@ -59,6 +59,21 @@ export const saveSettings = (s) => put(local, "settings", s);
 export const setLastTab = (spaceId, tabId) => put(session, "last:" + spaceId, tabId);
 export const setActive = (winId, id) => put(session, "active:" + winId, id);
 
+// ---------- overlay mode (experimental) ----------
+const OVERLAY_ID = "spaces-plus-overlay";
+export async function enableOverlay() {
+  await chrome.scripting.unregisterContentScripts({ ids: [OVERLAY_ID] }).catch(() => {});
+  await chrome.scripting.registerContentScripts([{
+    id: OVERLAY_ID, matches: ["<all_urls>"], js: ["overlay.js"], runAt: "document_idle", persistAcrossSessions: true,
+  }]);
+  for (const t of await chrome.tabs.query({})) {
+    if (t.id && /^(https?|file):/.test(t.url || "")) {
+      chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["overlay.js"] }).catch(() => {});
+    }
+  }
+}
+export const disableOverlay = () => chrome.scripting.unregisterContentScripts({ ids: [OVERLAY_ID] }).catch(() => {});
+
 // Tabs closed by auto-archive, newest first: { url, title, space, at }.
 // ponytail: one flat list capped at 300; older entries fall off the end.
 export const getArchive = () => get(local, "archive", []);

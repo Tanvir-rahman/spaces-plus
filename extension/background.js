@@ -1,14 +1,15 @@
 import { getSpaces, getActive, setActive, setLastTab, spaceOfGroup, addToSpace, stepSpace, switchSpace, getSettings, saveSettings, sleepWhenReady, resetAll,
-  getLinks, getArchive, saveArchive, pinTree, flatPins } from "./core.js";
+  getLinks, getArchive, saveArchive, pinTree, flatPins, disableOverlay } from "./core.js";
 
 const session = chrome.storage.session;
 
 // ---------- where the sidebar lives ----------
 // "panel": Chrome's own side panel (Chrome decides its minimum width and side).
 // "window": a small window docked to the left of the browser window, any width.
+// "overlay": experimental sidebar sliding over the page from the left edge.
 async function applyMode() {
   const { mode } = await getSettings();
-  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: mode !== "window" });
+  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: mode === "panel" });
 }
 applyMode();
 
@@ -158,7 +159,8 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if ((await getSettings()).mode === "window") setTimeout(openDock, 500);
 });
 
-chrome.action.onClicked.addListener(async () => { // only fires in "window" mode
+chrome.action.onClicked.addListener(async (tab) => { // fires in "window" and "overlay" modes
+  if ((await getSettings()).mode === "overlay") return tab?.id && chrome.tabs.sendMessage(tab.id, "toggleOverlay").catch(() => {});
   const d = await getDock();
   if (d && await alive(d.id)) closeDock(); else openDock();
 });
@@ -176,7 +178,15 @@ chrome.storage.onChanged.addListener(async (c, area) => {
     return;
   }
   await applyMode();
+  if (o.mode === "overlay" && n.mode !== "overlay") disableOverlay();
   if (n.mode === "window") openDock(); else closeDock();
+});
+
+chrome.permissions.onRemoved.addListener(async () => {
+  const s = await getSettings();
+  if (s.mode !== "overlay" || await chrome.permissions.contains({ origins: ["<all_urls>"] })) return;
+  await disableOverlay();
+  await saveSettings({ ...s, mode: "window" });
 });
 
 // Start over runs here, not in the Customize page: that page is a tab in a space, so it gets closed halfway through.

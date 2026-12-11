@@ -4,6 +4,8 @@ const { COLORS, COLOR_NAMES } = core;
 const $ = (s) => document.querySelector(s);
 const sysDark = matchMedia("(prefers-color-scheme: dark)");
 const docked = new URLSearchParams(location.search).has("dock"); // running in the floating window
+const overlay = new URLSearchParams(location.search).has("overlay"); // running inside a page overlay iframe
+if (overlay) document.body.classList.add("overlay");
 
 // ---------- tiny helpers ----------
 const ICONS = {
@@ -118,6 +120,7 @@ const act = (fn) => serial(fn).then(queue);
 const open = (fn) => act(async () => { await fn(); if (docked && !editing) await chrome.windows.update(winId, { focused: true }).catch(() => {}); });
 
 async function load() {
+  if (overlay) winId = (await chrome.windows.getCurrent()).id;
   spaces = await core.syncSpaces(winId);
   active = await core.getActive(winId, spaces);
   favFolder = (await core.folders()).favs;

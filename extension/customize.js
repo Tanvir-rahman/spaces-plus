@@ -22,13 +22,32 @@ function set(key, value) {
   refresh();
 }
 
+async function pickMode(v) {
+  if (v === settings.mode) return;
+  if (v === "overlay") {
+    const ok = await chrome.permissions.request({ origins: ["<all_urls>"] }).catch(() => false);
+    if (!ok) { refresh(); return; }
+    settings.mode = "overlay";
+    clearTimeout(saveTimer);
+    quietUntil = Date.now() + 500;
+    await core.saveSettings(settings);
+    await core.enableOverlay();
+    refresh();
+    return;
+  }
+  if (settings.mode === "overlay") await core.disableOverlay();
+  set("mode", v);
+}
+
 // Every control is described here; build() turns each into a row.
 const SECTIONS = [
   ["Sidebar", [
-    { key: "mode", label: "Where it opens", note: "Floating sits left of the browser window and can be any width. Chrome's side panel can't go thinner than about 320px.",
-      seg: [["panel", "Chrome side panel"], ["window", "Floating, left"]] },
-    { key: "dockWidth", label: "Width", note: "You can also drag the floating window's edge.", range: [48, 520, 1, "px"], when: (s) => s.mode === "window" },
+    { key: "mode", label: "Where it opens", wrap: true,
+      note: "Floating sits left of the browser window and can be any width. Chrome's side panel can't go thinner than about 320px.",
+      seg: [["panel", "Chrome side panel"], ["window", "Floating, left"], ["overlay", "Inside the window (experimental)"]] },
+    { key: "dockWidth", label: "Width", note: "In floating mode you can also drag the window's edge.", range: [48, 520, 1, "px"], when: (s) => s.mode === "window" || s.mode === "overlay" },
     { key: "dockGap", label: "Gap between sidebar and browser", note: "Negative values overlap the windows.", range: [-20, 40, 1, "px"], when: (s) => s.mode === "window" },
+    { label: "Where the overlay works", note: "Touch the left edge of a page to slide the sidebar out, or click its pin tab to keep it open. Chrome doesn't allow overlays on internal pages (chrome://, the New Tab page, Chrome Web Store, view-source, or the built-in PDF viewer).", when: (s) => s.mode === "overlay" },
     { label: "Side panel position", note: "Chrome decides which side its panel opens on.", button: ["Open Chrome setting", () => openUrl("chrome://settings/appearance")], when: (s) => s.mode === "panel" },
   ]],
   ["Show", [
@@ -138,7 +157,7 @@ function item(def) {
     const seg = el("div", "seg");
     const btns = def.seg.map(([v, text]) => {
       const b = el("button", null, text);
-      b.onclick = () => set(def.key, v);
+      b.onclick = () => (def.key === "mode" ? pickMode(v) : set(def.key, v));
       seg.append(b);
       return [v, b];
     });
@@ -160,7 +179,7 @@ function item(def) {
     box.append(input, out);
     row.append(box);
     label.htmlFor = input.id = "f-" + def.key;
-  } else {
+  } else if (def.key) {
     const input = Object.assign(el("input", "sw"), { type: "checkbox", id: "f-" + def.key });
     input.onchange = () => set(def.key, input.checked);
     updaters.push((s) => (input.checked = !!s[def.key]));
