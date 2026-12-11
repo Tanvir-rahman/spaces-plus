@@ -1,5 +1,5 @@
 import { getSpaces, getActive, setActive, setLastTab, spaceOfGroup, addToSpace, stepSpace, switchSpace, getSettings, saveSettings, sleepWhenReady, resetAll,
-  getLinks, getArchive, saveArchive, pinTree, flatPins, disableOverlay } from "./core.js";
+  getLinks, getArchive, saveArchive, pinTree, flatPins, enableOverlay, disableOverlay } from "./core.js";
 
 const session = chrome.storage.session;
 
@@ -10,6 +10,10 @@ const session = chrome.storage.session;
 async function applyMode() {
   const { mode } = await getSettings();
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: mode === "panel" });
+  if (mode === "overlay" && await chrome.permissions.contains({ origins: ["<all_urls>"] })) {
+    const reg = await chrome.scripting.getRegisteredContentScripts({ ids: ["spaces-plus-overlay"] }).catch(() => []);
+    if (!reg.length) await enableOverlay();
+  }
 }
 applyMode();
 

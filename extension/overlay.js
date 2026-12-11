@@ -7,7 +7,7 @@
   const PANEL_URL = chrome.runtime.getURL("panel.html?overlay=1");
   const OPEN_MS = 150;
   const HIDE_MS = 280;
-  let open = false, pinned = false, loaded = false, width = 240, openTimer = 0, hideTimer = 0;
+  let open = false, pinned = false, loaded = false, width = 240, push = true, savedPush = null, openTimer = 0, hideTimer = 0;
 
   const host = document.createElement("spaces-plus-overlay");
   host.style.cssText = "all:initial!important;position:fixed!important;inset:0 auto 0 0!important;width:0!important;height:100vh!important;z-index:2147483647!important;pointer-events:none!important;display:block!important;";
@@ -65,9 +65,25 @@
   wrap.append(frame, pin);
   shadow.append(style, hot, wrap);
 
+  // Shift the page right while pinned so the sidebar doesn't cover page content.
+  function applyPush() {
+    const root = document.documentElement;
+    if (pinned && push && !document.fullscreenElement) {
+      if (!savedPush) {
+        savedPush = ["margin-left", "width", "box-sizing"].map((p) => [p, root.style.getPropertyValue(p), root.style.getPropertyPriority(p)]);
+      }
+      root.style.setProperty("margin-left", width + "px", "important");
+      root.style.setProperty("width", `calc(100% - ${width}px)`, "important");
+      root.style.setProperty("box-sizing", "border-box", "important");
+    } else if (savedPush) {
+      for (const [p, v, pri] of savedPush) v ? root.style.setProperty(p, v, pri) : root.style.removeProperty(p);
+      savedPush = null;
+    }
+  }
   function setWidth(w) {
     width = Math.max(48, Math.min(520, Number(w) || 240));
     wrap.style.setProperty("--w", width + "px");
+    applyPush();
   }
   // Leaving past the viewport's left edge (e.g. onto Chrome's vertical tab strip) should not close the overlay.
   const leftEdge = (e) => e.clientX <= 0 || (!e.relatedTarget && e.clientX <= 4);
@@ -107,6 +123,7 @@
     pinned = !!v;
     wrap.classList.toggle("pinned", pinned);
     pin.title = pinned ? "Unpin sidebar" : "Pin sidebar open";
+    applyPush();
     if (pinned) show();
   }
 
@@ -131,12 +148,16 @@
   };
   const onDown = (e) => { if (open && !pinned && e.target !== host && e.clientX > width) hide(); };
   const onVis = () => { if (document.hidden && !pinned) hide(true); };
-  const onFs = () => host.style.setProperty("display", document.fullscreenElement ? "none" : "block", "important");
+  const onFs = () => {
+    host.style.setProperty("display", document.fullscreenElement ? "none" : "block", "important");
+    applyPush();
+  };
   const onStorage = (c, area) => {
     if (area !== "local") return;
     if (c.settings) {
       const n = c.settings.newValue || {};
       if (n.mode !== "overlay") return destroy();
+      push = n.overlayPush !== false;
       setWidth(n.dockWidth);
     }
     if (c.overlayPinned) {
@@ -156,6 +177,8 @@
   function destroy() {
     clearTimeout(openTimer);
     clearHide();
+    pinned = false;
+    applyPush();
     document.removeEventListener("mousemove", onMove);
     document.removeEventListener("pointerdown", onDown, true);
     document.removeEventListener("visibilitychange", onVis);
@@ -168,6 +191,7 @@
 
   chrome.storage.local.get(["settings", "overlayPinned"]).then(({ settings, overlayPinned }) => {
     if (settings?.mode !== "overlay") { window.__spOverlay = false; return; }
+    push = settings.overlayPush !== false;
     setWidth(settings.dockWidth);
     applyPinned(overlayPinned);
     document.addEventListener("mousemove", onMove, { passive: true });

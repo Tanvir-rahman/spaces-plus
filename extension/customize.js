@@ -46,6 +46,7 @@ const SECTIONS = [
       note: "Floating sits left of the browser window and can be any width. Chrome's side panel can't go thinner than about 320px.",
       seg: [["panel", "Chrome side panel"], ["window", "Floating, left"], ["overlay", "Inside the window (experimental)"]] },
     { key: "dockWidth", label: "Width", note: "In floating mode you can also drag the window's edge.", range: [48, 520, 1, "px"], when: (s) => s.mode === "window" || s.mode === "overlay" },
+    { key: "overlayPush", label: "When the sidebar is pinned", seg: [[false, "Cover the page"], [true, "Push the page aside"]], when: (s) => s.mode === "overlay" },
     { key: "dockGap", label: "Gap between sidebar and browser", note: "Negative values overlap the windows.", range: [-20, 40, 1, "px"], when: (s) => s.mode === "window" },
     { label: "Where the overlay works", note: "Touch the left edge of a page to slide the sidebar out, or click its pin tab to keep it open. Chrome doesn't allow overlays on internal pages (chrome://, the New Tab page, Chrome Web Store, view-source, or the built-in PDF viewer).", when: (s) => s.mode === "overlay" },
     { label: "Side panel position", note: "Chrome decides which side its panel opens on.", button: ["Open Chrome setting", () => openUrl("chrome://settings/appearance")], when: (s) => s.mode === "panel" },
@@ -123,7 +124,7 @@ const SECTIONS = [
       e.target.textContent = "Look at the sidebar";
     }] },
     { label: "Reset look and layout", note: "Spaces and tabs stay as they are.", button: ["Reset", () => {
-      settings = { ...DEFAULTS, mode: settings.mode, dockWidth: settings.dockWidth, dockGap: settings.dockGap, sleepOnSwitch: settings.sleepOnSwitch, autoGroup: settings.autoGroup, restoreTabs: settings.restoreTabs, archiveAfter: settings.archiveAfter };
+      settings = { ...DEFAULTS, mode: settings.mode, dockWidth: settings.dockWidth, dockGap: settings.dockGap, overlayPush: settings.overlayPush, sleepOnSwitch: settings.sleepOnSwitch, autoGroup: settings.autoGroup, restoreTabs: settings.restoreTabs, archiveAfter: settings.archiveAfter };
       core.saveSettings(settings);
       refresh();
     }] },

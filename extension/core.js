@@ -29,7 +29,7 @@ export const saveLinks = (l) => put(session, "links", l);
 export const DEFAULTS = {
   look: 4, modeV: 1,
   // sidebar
-  mode: "window", dockWidth: 240, dockGap: 0,
+  mode: "window", dockWidth: 240, dockGap: 0, overlayPush: true,
   // what to show
   showNav: true, showUrl: true, showFavs: true, showHead: true, showNew: true, showClear: true, showDock: true, showHints: true, showMedia: true,
   // sizes
