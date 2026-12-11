@@ -27,16 +27,12 @@ async function pickMode(v) {
   if (v === "overlay") {
     const ok = await chrome.permissions.request({ origins: ["<all_urls>"] }).catch(() => false);
     if (!ok) { refresh(); return; }
-    settings.mode = "overlay";
-    clearTimeout(saveTimer);
-    quietUntil = Date.now() + 500;
-    await core.saveSettings(settings);
-    await core.enableOverlay();
-    refresh();
-    return;
   }
-  if (settings.mode === "overlay") await core.disableOverlay();
-  set("mode", v);
+  settings.mode = v;
+  clearTimeout(saveTimer);
+  quietUntil = Date.now() + 500;
+  await core.saveSettings(settings);
+  refresh();
 }
 
 // Every control is described here; build() turns each into a row.

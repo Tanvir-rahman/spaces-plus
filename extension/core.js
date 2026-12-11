@@ -61,18 +61,29 @@ export const setActive = (winId, id) => put(session, "active:" + winId, id);
 
 // ---------- overlay mode (experimental) ----------
 const OVERLAY_ID = "spaces-plus-overlay";
-export async function enableOverlay() {
-  await chrome.scripting.unregisterContentScripts({ ids: [OVERLAY_ID] }).catch(() => {});
-  await chrome.scripting.registerContentScripts([{
-    id: OVERLAY_ID, matches: ["<all_urls>"], js: ["overlay.js"], runAt: "document_start", persistAcrossSessions: true,
-  }]);
-  for (const t of await chrome.tabs.query({})) {
-    if (t.id && /^(https?|file):/.test(t.url || "")) {
-      chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["overlay.js"] }).catch(() => {});
+let overlayOp = Promise.resolve();
+const serializeOverlay = (fn) => (overlayOp = overlayOp.then(fn, fn));
+
+export function enableOverlay() {
+  return serializeOverlay(async () => {
+    await chrome.scripting.unregisterContentScripts({ ids: [OVERLAY_ID] }).catch(() => {});
+    try {
+      await chrome.scripting.registerContentScripts([{
+        id: OVERLAY_ID, matches: ["<all_urls>"], js: ["overlay.js"], runAt: "document_start", persistAcrossSessions: true,
+      }]);
+    } catch (e) {
+      if (!/Duplicate script ID/i.test(String(e?.message || e))) throw e;
     }
-  }
+    for (const t of await chrome.tabs.query({})) {
+      if (t.id && /^(https?|file):/.test(t.url || "")) {
+        chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["overlay.js"] }).catch(() => {});
+      }
+    }
+  });
 }
-export const disableOverlay = () => chrome.scripting.unregisterContentScripts({ ids: [OVERLAY_ID] }).catch(() => {});
+export function disableOverlay() {
+  return serializeOverlay(() => chrome.scripting.unregisterContentScripts({ ids: [OVERLAY_ID] }).catch(() => {}));
+}
 
 // Tabs closed by auto-archive, newest first: { url, title, space, at }.
 // ponytail: one flat list capped at 300; older entries fall off the end.

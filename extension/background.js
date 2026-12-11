@@ -7,13 +7,22 @@ const session = chrome.storage.session;
 // "panel": Chrome's own side panel (Chrome decides its minimum width and side).
 // "window": a small window docked to the left of the browser window, any width.
 // "overlay": experimental sidebar sliding over the page from the left edge.
-async function applyMode() {
-  const { mode } = await getSettings();
-  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: mode === "panel" });
-  if (mode === "overlay" && await chrome.permissions.contains({ origins: ["<all_urls>"] })) {
-    const reg = await chrome.scripting.getRegisteredContentScripts({ ids: ["spaces-plus-overlay"] }).catch(() => []);
-    if (!reg.length || reg[0].runAt !== "document_start") await enableOverlay();
-  }
+let modeOp = Promise.resolve();
+function applyMode(reinject = false, syncDock = false) {
+  const run = async () => {
+    const { mode } = await getSettings();
+    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: mode === "panel" });
+    if (mode === "overlay" && await chrome.permissions.contains({ origins: ["<all_urls>"] })) {
+      const reg = await chrome.scripting.getRegisteredContentScripts({ ids: ["spaces-plus-overlay"] }).catch(() => []);
+      if (reinject || !reg.length || reg[0].runAt !== "document_start") await enableOverlay();
+    } else {
+      await disableOverlay();
+    }
+    if (syncDock) {
+      if (mode === "window") await openDock(); else await closeDock();
+    }
+  };
+  return (modeOp = modeOp.then(run, run));
 }
 applyMode();
 
@@ -181,9 +190,7 @@ chrome.storage.onChanged.addListener(async (c, area) => {
     if (n.mode === "window" && n.dockGap !== o.dockGap) await glue();
     return;
   }
-  await applyMode();
-  if (o.mode === "overlay" && n.mode !== "overlay") disableOverlay();
-  if (n.mode === "window") openDock(); else closeDock();
+  await applyMode(n.mode === "overlay", true);
 });
 
 chrome.permissions.onRemoved.addListener(async () => {
