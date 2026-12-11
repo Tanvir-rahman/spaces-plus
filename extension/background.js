@@ -29,6 +29,9 @@ const move = (w, b) => {
   return chrome.windows.update(w.id, b).catch(() => {});
 };
 const MAX_W = 520; // widest the sidebar may be (matches Customize)
+// Windows includes invisible resize borders in both windows' bounds.
+const borderOverlap = chrome.runtime.getPlatformInfo().then(({ os }) => os === "win" ? 14 : 0);
+const dockSpace = async (width, settings) => width + settings.dockGap - await borderOverlap;
 
 // Left edge of the screen the window is on, so the sidebar never ends up off-screen.
 async function screenLeft(w) {
@@ -46,12 +49,13 @@ async function glue() {
   if (main.state !== "normal") return move(dock, { state: "minimized" });
   if (dock.state !== "normal") await move(dock, { state: "normal" });
   const min = await screenLeft(main);
-  const take = dock.width;
+  const take = await dockSpace(dock.width, await getSettings());
   let left = main.left - take;
   if (left < min) {
     left = min;
     const right = main.left + main.width;
-    await move(main, { left: min + take, width: Math.max(400, right - min - take) });
+    main.width = Math.max(400, right - min - take);
+    await move(main, { left: min + take, width: main.width });
     main.left = min + take;
   }
   d.right = main.left + main.width;
@@ -60,11 +64,11 @@ async function glue() {
 }
 
 // User dragged the sidebar's edge: the browser window gives or takes the space, its right edge stays put.
-async function fitMain(dock) {
+async function fitMain(dock, settings) {
   const d = await getDock();
   const main = await win(d?.main);
   if (!main || main.state !== "normal") return;
-  const left = dock.left + dock.width;
+  const left = dock.left + await dockSpace(dock.width, settings);
   await move(main, { left, top: dock.top, width: Math.max(400, d.right - left), height: dock.height });
 }
 
@@ -83,14 +87,15 @@ async function openDock() {
   if (!main) return; // no browser window to sit beside
   if (main.state !== "normal") await chrome.windows.update(main.id, { state: "normal" }); // a full-screen window can't share the screen
   const m = await win(main.id);
-  const { dockWidth } = await getSettings();
+  const settings = await getSettings();
   const dock = await chrome.windows.create({
     url: "panel.html?dock=1", type: "popup", focused: false,
-    left: m.left, top: m.top, width: dockWidth, height: m.height,
+    left: m.left, top: m.top, width: settings.dockWidth, height: m.height,
   });
   await setDock({ id: dock.id, main: m.id, right: m.left + m.width });
   // Chrome refuses a position that is mostly off-screen: the sidebar still opens, the window just keeps its place.
-  await chrome.windows.update(m.id, { left: m.left + dock.width, width: Math.max(400, m.width - dock.width), focused: true })
+  const take = await dockSpace(dock.width, settings);
+  await chrome.windows.update(m.id, { left: m.left + take, width: Math.max(400, m.width - take), focused: true })
     .catch(() => chrome.windows.update(m.id, { focused: true }).catch(() => {}));
 }
 
@@ -117,7 +122,7 @@ chrome.windows.onBoundsChanged.addListener(async (w) => {
     return glue();
   }
   if (s.dockWidth !== w.width) await saveSettings({ ...s, dockWidth: w.width });
-  await fitMain(w);
+  await fitMain(w, s);
 });
 
 // Minimise, full screen and switching windows don't always send a bounds event, so check on focus too.
@@ -140,9 +145,9 @@ chrome.windows.onRemoved.addListener(async (id) => {
   await session.remove("dock");
   const m = await win(d.main);
   if (m && m.state === "normal") {
-    const { dockWidth } = await getSettings();
+    const settings = await getSettings();
     const min = await screenLeft(m);
-    const left = Math.max(min, m.left - dockWidth);
+    const left = Math.max(min, m.left - await dockSpace(settings.dockWidth, settings));
     await chrome.windows.update(m.id, { left, width: m.width + (m.left - left) }).catch(() => {});
   }
 });
@@ -167,6 +172,7 @@ chrome.storage.onChanged.addListener(async (c, area) => {
       const w = d && await chrome.windows.get(d.id).catch(() => null);
       if (w && w.width !== n.dockWidth) await chrome.windows.update(w.id, { width: n.dockWidth });
     }
+    if (n.mode === "window" && n.dockGap !== o.dockGap) await glue();
     return;
   }
   await applyMode();

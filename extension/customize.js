@@ -28,6 +28,7 @@ const SECTIONS = [
     { key: "mode", label: "Where it opens", note: "Floating sits left of the browser window and can be any width. Chrome's side panel can't go thinner than about 320px.",
       seg: [["panel", "Chrome side panel"], ["window", "Floating, left"]] },
     { key: "dockWidth", label: "Width", note: "You can also drag the floating window's edge.", range: [48, 520, 1, "px"], when: (s) => s.mode === "window" },
+    { key: "dockGap", label: "Gap between sidebar and browser", note: "Negative values overlap the windows.", range: [-20, 40, 1, "px"], when: (s) => s.mode === "window" },
     { label: "Side panel position", note: "Chrome decides which side its panel opens on.", button: ["Open Chrome setting", () => openUrl("chrome://settings/appearance")], when: (s) => s.mode === "panel" },
   ]],
   ["Show", [
@@ -103,7 +104,7 @@ const SECTIONS = [
       e.target.textContent = "Look at the sidebar";
     }] },
     { label: "Reset look and layout", note: "Spaces and tabs stay as they are.", button: ["Reset", () => {
-      settings = { ...DEFAULTS, mode: settings.mode, dockWidth: settings.dockWidth, sleepOnSwitch: settings.sleepOnSwitch, autoGroup: settings.autoGroup, restoreTabs: settings.restoreTabs, archiveAfter: settings.archiveAfter };
+      settings = { ...DEFAULTS, mode: settings.mode, dockWidth: settings.dockWidth, dockGap: settings.dockGap, sleepOnSwitch: settings.sleepOnSwitch, autoGroup: settings.autoGroup, restoreTabs: settings.restoreTabs, archiveAfter: settings.archiveAfter };
       core.saveSettings(settings);
       refresh();
     }] },
