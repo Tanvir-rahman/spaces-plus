@@ -118,6 +118,7 @@ WHY THESE PERMISSIONS
 • Downloads and sessions: for the Library's downloads and recently closed tabs
 • Storage: your settings and the tab backup, on your computer only
 • Display: to keep the floating sidebar on the correct screen
+• All websites (optional, asked only if you turn on the experimental "inside the window" mode): to draw the sidebar over the page. Page content is never read or sent
 
 
 Made by AppMotives, an independent product studio.
@@ -163,6 +164,8 @@ Spaces Plus organizes the user's tabs in a vertical sidebar with spaces (tab gro
 | downloads | The Library's "Downloads" lists the user's downloads with search. |
 | downloads.open | Opens a downloaded file when the user clicks it in the Library. |
 | system.display | Places the floating sidebar window on the correct screen edge so it is never off-screen. |
+| scripting | Only for the optional, experimental "inside the window" mode: registers and injects the extension's own bundled overlay script that draws the sidebar on the left edge of web pages. No remote code. |
+| Host permission `<all_urls>` (optional, not granted at install) | Requested at runtime only when the user switches on the experimental "inside the window" mode, because that mode draws the sidebar over every page the user visits. The script only adds the sidebar and measures the page's fixed elements to shift them aside when pinned. It does not read page text, form input, passwords or cookies, and sends nothing anywhere. Switching modes unregisters it; the user can revoke the permission at any time. |
 
 **Remote code:** No, I am not using remote code.
 
