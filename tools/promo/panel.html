@@ -1,0 +1,180 @@
+<!doctype html>
+<!-- Promo: the real sidebar on a fake Chrome filled with made-up demo tabs. Shown inside stage.html.
+     Nothing here ships in the extension, and nothing from a real browser is shown. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spaces Plus demo</title>
+<link rel="stylesheet" href="../../extension/panel.css">
+<style>body { -webkit-user-select: none; user-select: none; } ::-webkit-scrollbar { display: none; } #more { display: none !important; }</style>
+<script>
+const Q = new URLSearchParams(location.search);
+// ---------- demo icons: a coloured tile with a white glyph, as a data: address ----------
+const G = {
+  mail: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="m4.5 8 7.5 5.5L19.5 8"/>',
+  cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+  chat: '<path d="M5 6h14v9h-7l-4 3v-3H5z"/>',
+  music: '<path d="M9 17V6l9-2v11"/><circle cx="7" cy="17" r="2" fill="#fff"/><circle cx="16" cy="15" r="2" fill="#fff"/>',
+  board: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9.5 5v14M14.5 5v9"/>',
+  sheet: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 5v14"/>',
+  pen: '<path d="m5 19 3.5-1L19 7.5 16.5 5 6 15.5z"/>',
+  doc: '<path d="M7 4h7l4 4v12H7z"/><path d="M10 12h5M10 15.5h5"/>',
+  chart: '<path d="M6 19v-6M11 19V7M16 19v-9"/>',
+  note: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/>',
+  play: '<path d="m9 7 9 5-9 5z" fill="#fff"/>',
+  plane: '<path d="m4 12 16-7-6 15-2.5-6z"/>',
+  food: '<path d="M7 4v7a2 2 0 0 0 4 0V4M9 11v9M16 4c-2 2-2 6 0 8v8"/>',
+  run: '<path d="M4 17l4-5 4 3 3-6 5 4"/>',
+  book: '<path d="M5 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H5zM19 5h-4a2 2 0 0 0-2 2"/><path d="M19 5v12h-4a2 2 0 0 0-2 2"/>',
+  cart: '<path d="M4 5h2l2 10h9l2-7H7.5"/><circle cx="9.5" cy="18.5" r="1.3" fill="#fff"/><circle cx="16.5" cy="18.5" r="1.3" fill="#fff"/>',
+  news: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h4v4H8zM15 9h1M15 12.5h1M8 16h8"/>',
+};
+const HOSTS = {
+  "mail.acme.app": ["#e8523a", "mail"], "calendar.acme.app": ["#2f7de6", "cal"], "chat.acme.app": ["#d6408f", "chat"], "music.acme.app": ["#1b1b22", "music"],
+  "board.acme.app": ["#7b5cf0", "board"], "sheets.acme.app": ["#2e9b62", "sheet"], "design.acme.app": ["#e2487e", "pen"], "docs.acme.app": ["#3b6fe8", "doc"],
+  "charts.acme.app": ["#5a55dd", "chart"], "notes.acme.app": ["#e9a31c", "note"], "video.acme.app": ["#e23c3c", "play"], "travel.acme.app": ["#f2702a", "plane"],
+  "food.acme.app": ["#e9a31c", "food"], "run.acme.app": ["#17a58d", "run"], "learn.acme.app": ["#7448e8", "book"], "shop.acme.app": ["#12899a", "cart"], "news.acme.app": ["#55606e", "news"],
+};
+const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ""; } };
+const icon = (url) => {
+  const [c, g] = HOSTS[hostOf(url)] || ["#8a8f9c", "doc"];
+  return "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${c}"/><g fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${G[g]}</g></svg>`);
+};
+
+// ---------- fake Chrome ----------
+const ev = () => { const fs = []; return { addListener: (f) => fs.push(f), removeListener: () => {}, fire: (...a) => fs.forEach((f) => f(...a)) }; };
+const anyEv = ev(), storeEv = ev();
+const poke = (...a) => anyEv.fire(...a);
+const DAY = 864e5, H = 36e5;
+const store = { local: { settings: { look: 4, modeV: 1, sleepOnSwitch: false, theme: Q.has("dark") ? "dark" : "light", tint: +Q.get("tint") || 30, ...(Q.get("row") ? { rowHeight: +Q.get("row") } : {}) }, greyFixed: true }, session: {} };
+const area = (a) => ({
+  get: async (k) => (k == null ? { ...store[a] } : { [k]: store[a][k] }),
+  set: async (o) => { const c = {}; for (const k in o) { c[k] = { oldValue: store[a][k], newValue: o[k] }; store[a][k] = structuredClone(o[k]); } storeEv.fire(c, a); },
+  remove: async (k) => { for (const x of [].concat(k)) delete store[a][x]; storeEv.fire({}, a); },
+});
+let bid = 10;
+const bm = [{ id: "0" }, { id: "2", parentId: "0", title: "Other" }];
+const kidsOf = (id) => bm.filter((b) => b.parentId === id).sort((a, b) => a.index - b.index);
+const reindex = (id) => kidsOf(id).forEach((b, i) => (b.index = i));
+const node = (b, deep) => ({ ...b, ...(b.url ? {} : deep ? { children: kidsOf(b.id).map((k) => node(k, true)) } : {}) });
+const mk = (parentId, title, url, index) => {
+  const b = { id: String(bid++), parentId, title, url, index: index ?? 1e9 };
+  if (index != null) kidsOf(parentId).forEach((k) => k.index >= index && k.index++);
+  bm.push(b); reindex(parentId); return b;
+};
+const bookmarks = {
+  getTree: async () => [node(bm[0], true)],
+  getSubTree: async (id) => [node(bm.find((b) => b.id === id), true)],
+  getChildren: async (id) => kidsOf(id).map((b) => node(b)),
+  get: async (ids) => [].concat(ids).map((id) => { const b = bm.find((x) => x.id === id); if (!b) throw new Error("no bookmark"); return node(b); }),
+  create: async (o) => { const b = mk(o.parentId, o.title, o.url, o.index); poke(); return node(b); },
+  update: async (id, o) => { Object.assign(bm.find((b) => b.id === id), o); poke(); },
+  move: async (id, { parentId, index }) => {
+    const b = bm.find((x) => x.id === id), from = b.parentId;
+    b.parentId = parentId ?? from;
+    b.index = index == null ? 1e9 : index - 0.5;
+    reindex(from); reindex(b.parentId); poke();
+  },
+  remove: async (id) => { const i = bm.findIndex((b) => b.id === id); const p = bm[i].parentId; bm.splice(i, 1); reindex(p); poke(); },
+  removeTree: async (id) => { for (const k of kidsOf(id)) await bookmarks.removeTree(k.id); await bookmarks.remove(id); },
+  search: async (q) => bm.filter((b) => b.url && b.title.toLowerCase().includes(String(q.query ?? q).toLowerCase())).map((b) => node(b)),
+  onCreated: anyEv, onRemoved: anyEv, onChanged: anyEv, onMoved: anyEv,
+};
+
+// ---------- the demo: three spaces of made-up tabs ----------
+let tid = 100;
+const T = (title, url, groupId, extra = {}) => ({ title, url, groupId, ...extra });
+let tabs = [
+  T("Launch plan · Q4", "https://docs.acme.app/launch-plan", 1, { active: true }),
+  T("Release checklist 4.2", "https://board.acme.app/release", 1),
+  T("Pricing page draft", "https://design.acme.app/pricing", 1),
+  T("Signup spec", "https://docs.acme.app/signup-spec", 1),
+  T("Weekly metrics", "https://charts.acme.app/weekly", 1),
+  T("Standup notes · Tue", "https://notes.acme.app/standup", 1),
+  T("Weekly metrics", "https://charts.acme.app/weekly", 1),
+  T("Signup spec", "https://docs.acme.app/signup-spec", 1),
+  T("Lo-fi focus mix", "https://music.acme.app/lofi", 2, { audible: true }),
+  T("Pasta al limone", "https://food.acme.app/pasta", 2),
+  T("Flight options · LIS", "https://travel.acme.app/lis", 2),
+  T("10K training plan", "https://run.acme.app/10k", 2),
+  T("Weekend market list", "https://shop.acme.app/list", 2),
+  T("Lecture 6 · Determinants", "https://video.acme.app/lecture-6", 3),
+  T("Linear algebra notes", "https://notes.acme.app/linear-algebra", 3),
+  T("Problem set 4", "https://learn.acme.app/ps4", 3),
+].map((t, i) => ({ id: tid++, index: i, windowId: 1, pinned: false, splitViewId: -1, mutedInfo: { muted: false }, lastAccessed: Date.now() - i * H, favIconUrl: icon(t.url), ...t }));
+const groups = [{ id: 1, title: "Work", color: "blue", windowId: 1 }, { id: 2, title: "Life", color: "green", windowId: 1 }, { id: 3, title: "Study", color: "purple", windowId: 1 }];
+const root = mk("2", "Spaces Plus"), favs = mk(root.id, "★ Favorites");
+const work = mk(root.id, "Work"), life = mk(root.id, "Life"), study = mk(root.id, "Study");
+mk(favs.id, "Mail", "https://mail.acme.app/"); mk(favs.id, "Calendar", "https://calendar.acme.app/");
+mk(favs.id, "Chat", "https://chat.acme.app/"); mk(favs.id, "Music", "https://music.acme.app/");
+mk(work.id, "Team board · Q4", "https://board.acme.app/q4");
+const design = mk(work.id, "Design");
+mk(design.id, "Design system", "https://design.acme.app/system"); mk(design.id, "Mockups", "https://design.acme.app/mockups");
+const research = mk(work.id, "Research");
+mk(research.id, "Customer interviews", "https://notes.acme.app/interviews"); mk(research.id, "Competitor notes", "https://notes.acme.app/competitors"); mk(research.id, "Survey results", "https://sheets.acme.app/survey");
+mk(work.id, "Q4 roadmap", "https://sheets.acme.app/roadmap");
+mk(life.id, "Recipes", "https://food.acme.app/"); mk(life.id, "Trip to Lisbon", "https://travel.acme.app/");
+mk(study.id, "Course home", "https://learn.acme.app/");
+store.local.spaces = [
+  { id: "s1", name: "Work", color: "blue", folderId: work.id, icon: "💼" },
+  { id: "s2", name: "Life", color: "green", folderId: life.id, icon: "🏡" },
+  { id: "s3", name: "Study", color: "purple", folderId: study.id, icon: "📚" },
+];
+store.local.openFolders = [design.id];
+store.local.archive = [
+  { url: "https://notes.acme.app/retro", title: "Sprint retro notes", space: "s1", at: Date.now() - 2 * H },
+  { url: "https://travel.acme.app/lis-hotels", title: "Hotels in Lisbon", space: "s2", at: Date.now() - 5 * H },
+  { url: "https://news.acme.app/weekly", title: "The weekly roundup", space: "s1", at: Date.now() - DAY - 2 * H },
+  { url: "https://design.acme.app/q3-review", title: "Q3 review deck", space: "s1", at: Date.now() - DAY - 4 * H },
+  { url: "https://food.acme.app/risotto", title: "Risotto, step by step", space: "s2", at: Date.now() - DAY - 6 * H },
+];
+if (Q.has("tour")) store.local.tour = true;
+const reidx = () => tabs.forEach((t, i) => (t.index = i));
+const TITLES = Object.fromEntries(tabs.map((t) => [t.url, t.title])); // a reopened tab shows its real title, as it would once the page loads
+const tabEv = { onCreated: anyEv, onRemoved: anyEv, onUpdated: anyEv, onActivated: anyEv, onMoved: anyEv, onAttached: anyEv, onDetached: anyEv, onReplaced: anyEv };
+window.chrome = {
+  storage: { local: area("local"), session: area("session"), onChanged: storeEv },
+  runtime: { getURL: (p) => (p.includes("pageUrl=") ? icon(decodeURIComponent(p.split("pageUrl=")[1].split("&")[0])) : "about:blank#" + p), openOptionsPage: () => {}, sendMessage: async () => {} },
+  bookmarks,
+  windows: { getCurrent: async () => ({ id: 1 }), getLastFocused: async () => ({ id: 1 }), update: async () => {}, get: async () => ({ id: 1, type: "normal" }), onFocusChanged: ev(), onRemoved: ev() },
+  tabs: {
+    SPLIT_VIEW_ID_NONE: -1,
+    query: async () => tabs.map((t) => structuredClone(t)),
+    get: async (id) => structuredClone(tabs.find((t) => t.id === id)),
+    create: async (o) => { const t = { id: tid++, windowId: 1, groupId: -1, pinned: !!o.pinned, splitViewId: -1, title: o.title || TITLES[o.url] || (o.url ? hostOf(o.url) : "New Tab"), url: o.url || "chrome://newtab/", favIconUrl: o.url ? icon(o.url) : undefined, mutedInfo: { muted: false }, lastAccessed: Date.now() };
+      if (o.active !== false) tabs.forEach((x) => (x.active = false)), (t.active = true); tabs.push(t); reidx(); poke(); return structuredClone(t); },
+    update: async (id, o) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error("No tab with id: " + id);
+      if (o.active) tabs.forEach((x) => (x.active = false));
+      if ("muted" in o) t.mutedInfo = { muted: o.muted };
+      const { muted, ...rest } = o; Object.assign(t, rest); poke(); },
+    remove: async (ids) => { ids = [].concat(ids); tabs = tabs.filter((t) => !ids.includes(t.id)); reidx(); poke(); },
+    move: async (id, { index }) => { const i = tabs.findIndex((t) => t.id === id); const [t] = tabs.splice(i, 1); tabs.splice(index, 0, t); reidx(); poke(); },
+    group: async ({ tabIds, groupId }) => { tabs.forEach((t) => [].concat(tabIds).includes(t.id) && (t.groupId = groupId)); poke(); return groupId; },
+    duplicate: async (id) => { const t = tabs.find((x) => x.id === id); tabs.push({ ...structuredClone(t), id: tid++, active: false }); reidx(); poke(); },
+    discard: async (id) => { tabs.find((t) => t.id === id).discarded = true; poke(); },
+    createSplit: async () => {}, unsplit: async () => {},
+    reload: async () => {}, goBack: async () => {}, goForward: async () => {},
+    ...tabEv,
+  },
+  tabGroups: { query: async () => groups.map((g) => ({ ...g })), get: async (id) => groups.find((g) => g.id === id), update: async (id, o) => { Object.assign(groups.find((g) => g.id === id), o); poke(); },
+    onCreated: anyEv, onUpdated: anyEv, onRemoved: anyEv, onMoved: anyEv },
+  downloads: { search: async () => [], onCreated: ev(), onChanged: ev(), onErased: ev() },
+  sessions: { getRecentlyClosed: async () => [], restore: async () => {}, onChanged: ev() },
+  search: { query: async () => {} },
+};
+// What stage.html uses to set up and steer a scene.
+window.fake = {
+  store, bm, poke, icon, folders: { design, research, work },
+  tabs: () => tabs,
+  byTitle: (title, n = 0) => tabs.filter((t) => t.title === title)[n],
+  edit: (fn) => { tabs = fn(tabs) || tabs; reidx(); poke(); },
+  set: async (areaName, o) => chrome.storage[areaName].set(o),
+  active: () => tabs.find((t) => t.active),
+};
+</script>
+<script type="module">
+  const doc = new DOMParser().parseFromString(await (await fetch("../../extension/panel.html")).text(), "text/html");
+  doc.querySelectorAll("script").forEach((s) => s.remove());
+  document.body.innerHTML = doc.body.innerHTML;
+  await import("../../extension/panel.js");
+  window.ready = true;
+</script>

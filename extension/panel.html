@@ -28,7 +28,7 @@
       <button class="ib" id="spacemenu" title="Space options"></button>
     </div>
     <div id="pins"></div>
-    <div id="divider"><span class="line"></span><button id="clear" title="Close open tabs in this space. Pinned tabs stay.">Clear</button></div>
+    <div id="divider"><span class="line"></span><button id="dupes" title="Close tabs that are open more than once in this space" hidden></button><button id="clear" title="Close open tabs in this space. Pinned tabs stay.">Clear</button></div>
     <div id="today"></div>
   </main>
 
@@ -41,6 +41,8 @@
   </section>
 
   <button id="more" title="Scroll down" hidden></button>
+
+  <section id="media" hidden></section>
 
   <nav id="dock">
     <button class="ib" id="library" title="Settings &amp; library: customize, downloads, archived tabs, spaces"></button>
@@ -57,6 +59,7 @@
   <div id="menu" hidden></div>
   <div id="dialog" hidden></div>
   <div id="toast" hidden></div>
+  <div id="tour" hidden><div id="tourhole"></div><div id="tourcard" class="card"></div></div>
 
   <script type="module" src="panel.js"></script>
 </body>

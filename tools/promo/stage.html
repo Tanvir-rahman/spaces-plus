@@ -1,0 +1,373 @@
+<!doctype html>
+<!-- Promo stage: headline on the left, the real sidebar (panel.html, demo data) on the right.
+     ?shot=1..5  a still for the store (1280x800).   ?video  the promo film (1280x720, played by window.play()).
+     Made by tools/promo/make.mjs. Nothing here ships in the extension. -->
+<meta charset="utf-8">
+<title>Spaces Plus promo stage</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: clip; } /* clip: a sidebar hanging off the bottom edge must not scroll the stage */
+  body { font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #fff; -webkit-font-smoothing: antialiased; background: #111; }
+  .bg { position: absolute; inset: 0; transition: opacity .6s ease; }
+  .bg::after { content: ""; position: absolute; inset: 0; background: radial-gradient(900px 600px at 85% 110%, rgba(255,255,255,.22), transparent 60%), radial-gradient(700px 500px at -5% -10%, rgba(0,0,0,.22), transparent 60%); }
+  #brand { position: absolute; left: 72px; top: 54px; display: flex; align-items: center; gap: 12px; font-size: 19px; font-weight: 700; letter-spacing: -.01em; transition: opacity .4s; }
+  #brand img { width: 34px; height: 34px; border-radius: 9px; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+  #copy { position: absolute; left: 72px; top: 50%; width: 392px; transform: translateY(-46%); transition: opacity .35s ease, transform .35s ease; }
+  #copy.out { opacity: 0; transform: translateY(-43%); }
+  #copy .tag { display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; background: rgba(255,255,255,.22); padding: 5px 11px; border-radius: 99px; margin-bottom: 18px; }
+  #copy h1 { margin: 0 0 22px; font-size: 55px; line-height: 1.04; font-weight: 800; letter-spacing: -.035em; text-wrap: balance; }
+  #copy p { margin: 0 0 26px; font-size: 19px; line-height: 1.55; color: rgba(255,255,255,.88); text-wrap: pretty; }
+  #copy ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 15px; font-size: 17px; font-weight: 500; }
+  #copy li { display: flex; align-items: center; gap: 12px; }
+  #copy li::before { content: ""; flex: none; width: 22px; height: 22px; border-radius: 50%; background: rgba(255,255,255,.24) url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22"%3E%3Cpath d="m6.5 11.3 3 3 6-6.4" fill="none" stroke="%23fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/%3E%3C/svg%3E') center/22px; }
+  kbd { font: 600 13px ui-monospace, "SF Mono", monospace; background: rgba(255,255,255,.22); padding: 3px 7px; border-radius: 6px; }
+  .win { position: absolute; top: var(--top); height: var(--h); border-radius: 18px; overflow: hidden; display: flex; background: #fff; border: 1.5px solid rgba(255,255,255,.55);
+    box-shadow: 0 40px 90px rgba(10,15,40,.38), 0 8px 24px rgba(10,15,40,.22); transition: opacity .5s ease, transform .5s ease; }
+  .win.out { opacity: 0; transform: translateY(18px) scale(.985); }
+  .win iframe { border: 0; height: 100%; flex: none; background: #dfe6f8; }
+  #win { left: 500px; width: 728px; }
+  #win iframe { width: 272px; }
+  #page { flex: 1; min-width: 0; background: #fff; color: #17181c; display: flex; }
+  .pane { flex: 1; min-width: 0; padding: 44px 44px 0; overflow: hidden; }
+  .pane + .pane { border-left: 2px solid #2f6fe4; }
+  .crumb { font-size: 12.5px; color: #8b8f99; margin-bottom: 22px; }
+  .pane h2 { margin: 0 0 10px; font-size: 31px; letter-spacing: -.03em; font-weight: 750; }
+  .meta { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #6d717b; margin-bottom: 26px; }
+  .dots i { display: inline-block; width: 20px; height: 20px; border-radius: 50%; margin-right: -7px; border: 2px solid #fff; }
+  .pill { font-weight: 650; font-size: 12px; padding: 4px 10px; border-radius: 99px; background: #e2edff; color: #1f55c9; }
+  .cards { display: flex; gap: 12px; margin-bottom: 26px; }
+  .card { flex: 1; background: #f4f5f8; border-radius: 13px; padding: 16px 16px 14px; }
+  .card b { display: block; font-size: 23px; letter-spacing: -.02em; }
+  .card span { font-size: 12.5px; color: #7a7e88; }
+  .bar { height: 5px; border-radius: 9px; background: #dfe2ea; margin-top: 10px; overflow: hidden; } .bar i { display: block; height: 100%; width: 75%; background: #2f6fe4; border-radius: 9px; }
+  .pane p { font-size: 15.5px; line-height: 1.65; color: #33363d; margin: 0 0 22px; }
+  .todo { border: 1px solid #e6e8ee; border-radius: 12px; padding: 13px 15px; margin-bottom: 9px; font-size: 15px; display: flex; align-items: center; gap: 13px; }
+  .todo::before { content: ""; width: 19px; height: 19px; border-radius: 6px; border: 2px solid #cdd1da; flex: none; }
+  .todo.done { color: #a2a6b0; text-decoration: line-through; } .todo.done::before { background: #2f6fe4 url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 19 19"%3E%3Cpath d="m5 9.7 2.8 2.8L14 6.3" fill="none" stroke="%23fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/%3E%3C/svg%3E') center/19px; border-color: #2f6fe4; }
+  .cover { height: 150px; border-radius: 14px; margin-bottom: 20px; }
+  .bars { display: flex; align-items: flex-end; gap: 9px; height: 150px; margin-bottom: 22px; } .bars i { flex: 1; border-radius: 7px 7px 3px 3px; background: #5a55dd; opacity: .85; }
+  .small .pane { padding: 34px 24px 0; } .small h2 { font-size: 22px; } .small .cards, .small .dots { display: none; } .small .meta { font-size: 0; margin-bottom: 20px; } .small .pill { font-size: 12px; white-space: nowrap; } .small .pane p { font-size: 13.5px; } .small .todo { font-size: 13px; padding: 10px 12px; } .small .bars { height: 130px; gap: 7px; }
+  #cursor { position: absolute; left: 1100px; top: 760px; width: 26px; height: 26px; z-index: 60; pointer-events: none; transition: left .6s cubic-bezier(.3,.1,.2,1), top .6s cubic-bezier(.3,.1,.2,1), opacity .3s; filter: drop-shadow(0 3px 5px rgba(0,0,0,.35)); }
+  #cursor.hide { opacity: 0; }
+  #cursor::after { content: ""; position: absolute; left: -11px; top: -11px; width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid #fff; opacity: 0; }
+  #cursor.tap::after { animation: tap .42s ease-out; }
+  @keyframes tap { from { opacity: .95; transform: scale(.3); } to { opacity: 0; transform: scale(1.5); } }
+  /* opening and closing cards */
+  .full { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; opacity: 0; transition: opacity .5s ease; pointer-events: none; }
+  .full.on { opacity: 1; }
+  #hook { background: #eef0f5; color: #15161a; }
+  #strip { width: 900px; height: 46px; border-radius: 12px 12px 0 0; background: #dfe2ea; display: flex; align-items: flex-end; gap: 2px; padding: 0 8px; margin: 0 auto 0; box-shadow: 0 20px 50px rgba(20,25,50,.12); }
+  #strip i { flex: 1; height: 30px; border-radius: 7px 7px 0 0; background: #cdd1db; display: grid; place-items: center; } #strip i::before { content: ""; width: 9px; height: 9px; border-radius: 3px; background: var(--c); }
+  #strip i.on { background: #fff; }
+  #stripbar { width: 900px; height: 34px; margin: 0 auto 56px; background: #fff; border-radius: 0 0 12px 12px; box-shadow: 0 20px 50px rgba(20,25,50,.12); }
+  #hook h1 { font-size: 76px; letter-spacing: -.04em; margin: 0 0 8px; font-weight: 800; }
+  #hook p { font-size: 26px; color: #6a6e79; margin: 0; }
+  #outro img { width: 116px; height: 116px; border-radius: 30px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
+  #outro h1 { font-size: 84px; letter-spacing: -.04em; margin: 26px 0 10px; font-weight: 800; }
+  #outro p { font-size: 27px; margin: 0 0 8px; font-weight: 600; } #outro small { font-size: 19px; opacity: .8; } #outro em { position: absolute; bottom: 44px; left: 0; right: 0; font-style: normal; font-size: 17px; opacity: .75; font-weight: 600; }
+  /* stills with two or three sidebars side by side */
+  body.duo #win { width: 338px; } body.duo #win iframe { width: 100%; } body.duo #page { display: none; }
+  #win2 { left: 872px; width: 338px; top: calc(var(--top) + 40px); height: calc(var(--h) - 40px); } #win2 iframe { width: 100%; }
+  /* still 5: every remaining feature as a tile, next to a dark sidebar */
+  body.more #win { display: none; }
+  #grid { position: absolute; left: 500px; top: var(--top); width: 474px; height: var(--h); display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 12px; }
+  .tile { display: flex; gap: 12px; align-items: center; padding: 0 14px; border-radius: 16px; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.26); box-shadow: 0 10px 26px rgba(20,10,60,.16); }
+  .tile svg { flex: none; width: 40px; height: 40px; padding: 9px; border-radius: 12px; background: #fff; fill: none; stroke: var(--c); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .tile b { display: block; font-size: 16px; letter-spacing: -.01em; margin-bottom: 3px; }
+  .tile span { display: block; font-size: 13px; line-height: 1.32; color: rgba(255,255,255,.86); }
+  /* store tiles and the YouTube thumbnail */
+  body.tile #win { display: none; } body.tile .win iframe { width: 100%; }
+  body.t-thumb #copy { width: 460px; left: 66px; transform: translateY(-42%); } body.t-thumb #copy h1 { font-size: 104px; line-height: .98; margin-bottom: 30px; } body.t-thumb #copy p { font-size: 26px; }
+  body.t-thumb #brand { font-size: 24px; left: 66px; top: 50px; } body.t-thumb #brand img { width: 44px; height: 44px; border-radius: 12px; }
+  body.t-marquee #copy { width: 520px; transform: translateY(-36%); } body.t-marquee #copy h1 { font-size: 66px; } body.t-marquee #copy p { font-size: 21px; width: 440px; }
+  body.t-small #brand { left: 26px; top: 26px; font-size: 15px; gap: 9px; } body.t-small #brand img { width: 26px; height: 26px; border-radius: 7px; }
+  body.t-small #copy { left: 26px; width: 210px; transform: translateY(-30%); } body.t-small #copy h1 { font-size: 31px; margin-bottom: 10px; } body.t-small #copy p { font-size: 14.5px; line-height: 1.4; margin: 0; }
+</style>
+<body>
+<div class="bg" id="bgA"></div><div class="bg" id="bgB" style="opacity:0"></div>
+<div id="brand"><img src="../../extension/icons/icon128.png" alt=""><span>Spaces Plus</span></div>
+<div id="copy"></div>
+<div class="win" id="win"><iframe id="side"></iframe><div id="page"></div></div>
+<div class="full" id="hook"><div><div id="strip"></div><div id="stripbar"></div><h1>Too many tabs?</h1><p>Which one was it again?</p></div></div>
+<div class="full" id="outro"><div><img src="../../extension/icons/icon128.png" alt=""><h1>Spaces Plus</h1><p>Free for Chrome</p><small>No account. No tracking. Any width.</small><em>appmotives.com</em></div></div>
+<svg id="cursor" class="hide" viewBox="0 0 26 26"><path d="M3 2l6.2 19 3-7.4 7.6-2.6z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
+<script type="module">
+const Q = new URLSearchParams(location.search), VIDEO = Q.has("video"), H = VIDEO ? 720 : 800;
+document.documentElement.style.setProperty("--top", (VIDEO ? 40 : 70) + "px");
+document.documentElement.style.setProperty("--h", (H - (VIDEO ? 80 : 140)) + "px");
+const $ = (s) => document.querySelector(s), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const GR = {
+  blue: "linear-gradient(135deg,#1c44c4,#3f6ff0 55%,#6a94ff)", pink: "linear-gradient(135deg,#a51d63,#d93d86 55%,#f27ab0)", orange: "linear-gradient(135deg,#c2481a,#e8722c 55%,#f6a257)",
+  teal: "linear-gradient(135deg,#0b6d7a,#1596a6 55%,#49c3cf)", green: "linear-gradient(135deg,#126a41,#1f9860 55%,#4cc98b)", violet: "linear-gradient(135deg,#3f24b0,#6646e6 55%,#9179ff)",
+};
+let bgOn = "A";
+function setBg(name, instant) {
+  const next = bgOn === "A" ? "B" : "A", a = $("#bg" + bgOn), b = $("#bg" + next);
+  if (instant) { a.style.background = GR[name]; return; }
+  b.style.background = GR[name]; b.style.opacity = 1; a.style.opacity = 0; bgOn = next;
+}
+function copyHtml({ tag, h1, p, list }) {
+  return (tag ? `<span class="tag">${tag}</span><br>` : "") + `<h1>${h1}</h1>` + (p ? `<p>${p}</p>` : "") + (list ? `<ul>${list.map((x) => `<li>${x}</li>`).join("")}</ul>` : "");
+}
+async function setCopy(c, instant) {
+  const el = $("#copy");
+  if (instant) { el.innerHTML = copyHtml(c); return; }
+  el.classList.add("out"); await sleep(300); el.innerHTML = copyHtml(c); el.classList.remove("out");
+}
+
+// ---------- the sidebar frame ----------
+const frames = {};
+async function load(id, query = "") {
+  let f = $("#" + id);
+  if (!f) { const w = Object.assign(document.createElement("div"), { className: "win", id: "win" + id.slice(4) }); f = Object.assign(document.createElement("iframe"), { id }); w.append(f); document.body.insertBefore(w, $("#hook")); }
+  f.src = "panel.html?" + query;
+  await new Promise((r) => (f.onload = r));
+  while (!f.contentWindow.ready) await sleep(30);
+  f.contentDocument.hasFocus = () => true; // a rename box stays open while it is being filmed
+  await sleep(350);
+  return (frames[id] = f);
+}
+let cur = "side";
+const W = () => frames[cur].contentWindow, D = () => frames[cur].contentDocument, fake = () => W().fake;
+const q = (s) => D().querySelector(s), qa = (s) => [...D().querySelectorAll(s)];
+const row = (scope, text) => qa(scope + " .row").find((r) => r.querySelector(".label")?.textContent === text);
+const settle = (ms = 220) => sleep(ms);
+
+// ---------- the page next to the sidebar follows the active tab ----------
+const KIND = { "charts.acme.app": "chart", "music.acme.app": "music", "food.acme.app": "food", "video.acme.app": "music" };
+function paneHtml(t, rich) {
+  const host = new URL(t.url).hostname, kind = KIND[host] || "doc";
+  const head = `<div class="crumb">${host.split(".")[0][0].toUpperCase() + host.split(".")[0].slice(1)} › ${t.title.split(" · ")[0]}</div><h2>${t.title}</h2>`;
+  if (kind === "chart") return head + `<div class="meta"><span class="pill">Live</span>Updated a minute ago</div><div class="bars">${[38, 52, 47, 66, 61, 80, 74, 92].map((h) => `<i style="height:${h}%"></i>`).join("")}</div><p>Signups are up for the third week running. Activation follows a few days behind.</p>`;
+  if (kind === "music") return head + `<div class="meta"><span class="pill" style="background:#ffe9d2;color:#b4560d">Playing</span>1 h 12 min left</div><div class="cover" style="background:linear-gradient(135deg,#27233f,#6a4fd0 60%,#f08a5d)"></div><p>Slow drums, soft keys, no words. Made for long stretches of focus.</p>`;
+  if (kind === "food") return head + `<div class="meta"><span class="pill" style="background:#ffe1dc;color:#c23a25">20 min</span>Serves 2</div><div class="cover" style="background:radial-gradient(circle at 40% 45%,#ffe08a,#f2b233 55%,#e4962a)"></div><p>Lemon, butter, parmesan and a little pasta water. That's the whole trick.</p>`;
+  return head + `<div class="meta"><span class="dots"><i style="background:#f2a93b"></i><i style="background:#2e9b62"></i><i style="background:#8b5cf6"></i></span>&nbsp;&nbsp;Edited 5 min ago <span class="pill">On track</span></div>`
+    + (rich ? `<div class="cards"><div class="card"><b>18 / 24</b><span>Tasks done</span><div class="bar"><i></i></div></div><div class="card"><b>Nov 28</b><span>Launch day</span></div></div>` : "")
+    + `<p>One sidebar for every launch doc, board and draft. The team's work stays in the Work space, so personal tabs never get in the way.</p>`
+    + `<div class="todo done">Final copy for the pricing page</div><div class="todo done">QA pass on onboarding v2</div><div class="todo">Record the demo video</div><div class="todo">Send launch email to the waitlist</div>`;
+}
+let shown = "";
+function syncPage() {
+  if (!frames.side?.contentWindow.fake) return;
+  const ts = frames.side.contentWindow.fake.tabs(), a = ts.find((t) => t.active);
+  if (!a) return;
+  const mate = a.splitViewId > -1 && ts.find((t) => t.id !== a.id && t.splitViewId === a.splitViewId);
+  const key = [a.id, a.title, mate?.id].join();
+  if (key === shown) return;
+  shown = key;
+  const pair = mate ? [a, mate].sort((x, y) => x.index - y.index) : [a];
+  $("#page").className = mate ? "small" : "";
+  $("#page").innerHTML = pair.map((t) => `<div class="pane">${paneHtml(t, !mate)}</div>`).join("");
+}
+setInterval(syncPage, 80);
+
+// ---------- pointer ----------
+const cursor = $("#cursor");
+async function moveTo(el, ms = 620, fx = 0.42, fy = 0.55) {
+  const r = el.getBoundingClientRect(), f = frames[cur].getBoundingClientRect();
+  cursor.classList.remove("hide");
+  cursor.style.transitionDuration = `${ms}ms, ${ms}ms, .3s`;
+  cursor.style.left = f.left + r.left + r.width * fx + "px";
+  cursor.style.top = f.top + r.top + r.height * fy + "px";
+  await sleep(ms + 70);
+}
+const tap = () => { cursor.classList.remove("tap"); void cursor.offsetWidth; cursor.classList.add("tap"); };
+async function click(el, ms, fx, fy) { await moveTo(el, ms, fx, fy); tap(); await sleep(90); el.click(); await settle(); }
+async function dragTo(src, dst) {
+  await moveTo(src, 620, 0.35);
+  const Wn = W(), dt = new Wn.DataTransfer(), r = src.getBoundingClientRect(), d = dst.getBoundingClientRect();
+  tap();
+  src.dispatchEvent(new Wn.DragEvent("dragstart", { bubbles: true, dataTransfer: dt }));
+  const ghost = src.cloneNode(true);
+  Object.assign(ghost.style, { position: "fixed", left: r.left + "px", top: r.top + "px", width: r.width + "px", zIndex: 99, pointerEvents: "none", opacity: ".92",
+    background: "var(--card, #fff)", boxShadow: "0 10px 26px rgba(20,30,60,.28)", transition: "top .75s cubic-bezier(.3,.1,.2,1), left .75s cubic-bezier(.3,.1,.2,1)" });
+  D().body.append(ghost);
+  await sleep(160);
+  ghost.style.top = d.top + 6 + "px"; ghost.style.left = r.left + 14 + "px";
+  moveTo(dst, 750, 0.35);
+  await sleep(520);
+  const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: d.left + 40, clientY: d.top + d.height / 2 };
+  dst.dispatchEvent(new Wn.DragEvent("dragover", at));
+  await sleep(620);
+  dst.dispatchEvent(new Wn.DragEvent("drop", at));
+  src.dispatchEvent(new Wn.DragEvent("dragend", { bubbles: true }));
+  ghost.remove();
+  await settle(300);
+}
+async function type(input, text, ms = 75) {
+  input.value = "";
+  for (const ch of text) { input.value += ch; await sleep(ms); }
+}
+
+// ---------- shared set-ups ----------
+const noDupes = () => fake().edit((ts) => ts.filter((t, i) => ts.findIndex((x) => x.url === t.url && x.groupId === t.groupId) === i));
+const sayToast = (text) => { const t = q("#toast"); t.textContent = text; t.hidden = false; };
+
+// ---------- stills ----------
+const SHOTS = {
+  1: { bg: "blue", copy: { h1: "Your tabs, finally in order.", p: "Vertical tabs with spaces, favorites and pinned tabs. Everything in one calm sidebar.", list: ["Spaces with their own colour and icon", "Pinned tabs, now in folders", "Old tabs archive themselves"] },
+    async go() { await load("side"); noDupes(); await W().chrome.bookmarks.removeTree(fake().folders.research.id); await settle(500); } },
+  2: { bg: "pink", copy: { tag: "New", h1: "Folders for your pinned tabs.", p: "Group the tabs you keep and fold them away. Name anything with a double-click.", list: ["Drag tabs straight into a folder", "A closed folder shows how many it holds", "Rename tabs, pins and folders in place"] },
+    async go() {
+      await load("side"); noDupes();
+      fake().edit((ts) => { const [t] = ts.splice(ts.findIndex((x) => x.title === "Release checklist 4.2"), 1); ts.splice(1, 0, t); });
+      await settle(500);
+      row("#today", "Release checklist 4.2").dispatchEvent(new (W().MouseEvent)("dblclick", { bubbles: true }));
+      await settle(); q("input.rename").value = "Ship list"; q("input.rename").setSelectionRange(9, 9); q("#main").scrollTop = 0;
+    } },
+  3: { bg: "green", duo: true, copy: { tag: "New", h1: "A sidebar that tidies itself.", p: "Tabs you haven't used in days are archived for you. Duplicates close in one click.", list: ["Archive after a day, a week or a month", "One click brings a tab back", "Pinned tabs always stay"] },
+    async go() {
+      await load("side"); fake().edit((ts) => { ts.forEach((t) => (t.audible = false)); }); await settle(400); sayToast("Archived 4 old tabs");
+      await load("side2"); cur = "side2"; noDupes(); await fake().set("local", { settings: { ...fake().store.local.settings, archiveAfter: 168 } });
+      q("#library").click(); await settle(400);
+      qa("#libnav button").find((b) => /Archived/.test(b.title + b.textContent)).click(); await settle(500);
+    } },
+  4: { bg: "orange", copy: { h1: "Two tabs. One view.", p: "Drop one tab onto another to see both side by side. Sound from another tab stays one click away.", list: ["Split view, like Arc", "A playing bar to mute or jump back", "Your tabs come back after a restart"] },
+    async go() {
+      await load("side"); noDupes();
+      fake().edit((ts) => { ts.forEach((t) => { if (t.title === "Signup spec" || t.title === "Weekly metrics") t.splitViewId = 7; t.active = t.title === "Signup spec"; }); });
+      await settle(500);
+    } },
+  5: { bg: "violet", more: true, copy: { h1: "And everything else.", p: "All the small things that make a pile of tabs easy to live with. Free, with no account." },
+    async go() {
+      const I = { // [colour, drawing]
+        rename: ["#e2487e", '<path d="m4 20 4-1L19 8l-3-3L5 16z"/><path d="m14 7 3 3"/>'],
+        archive: ["#1f9860", '<rect x="3.5" y="5" width="17" height="4.5" rx="1.2"/><path d="M5.5 9.5V19h13V9.5M10 13.5h4"/>'],
+        dupes: ["#1596a6", '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/>'],
+        width: ["#e8722c", '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>'],
+        look: ["#6646e6", '<path d="M12 3a9 9 0 1 0 9 9c0-1.7-1.3-2.5-3-2.5h-2a2 2 0 0 1-1.4-3.4A2 2 0 0 0 13.5 3z"/><circle cx="7.6" cy="12" r="1" fill="#6646e6"/><circle cx="10" cy="7.8" r="1" fill="#6646e6"/>'],
+        find: ["#2f6fe4", '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'],
+        sleep: ["#5a55dd", '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/>'],
+        sound: ["#d6408f", '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'],
+        library: ["#b9860b", '<path d="M12 4v10m0 0-4-4m4 4 4-4"/><path d="M5 16v3h14v-3"/>'],
+        restore: ["#12899a", '<path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 5v4h4M12 8v4.5l3 1.8"/>'],
+        move: ["#d6691c", '<path d="M4 8h13m0 0-3.5-3.5M17 8l-3.5 3.5M20 16H7m0 0 3.5-3.5M7 16l3.5 3.5"/>'],
+        private: ["#23864d", '<path d="M12 3.5 5 6v5.5c0 4.3 3 7.6 7 9 4-1.4 7-4.7 7-9V6z"/><path d="m9 12 2.2 2.2L15.2 10"/>'],
+      };
+      const T = [["rename", "Rename tabs", "Double-click and type your own name."], ["archive", "Auto-archive", "Tabs unused for days tuck themselves away."],
+        ["dupes", "Close duplicates", "One click clears pages open twice."], ["width", "Any width", "A slim icon strip or a roomy sidebar."],
+        ["look", "Your look", "Colours, sizes, light and dark."], ["find", "Find anything", "<kbd>⌘K</kbd> searches tabs, pins and bookmarks."],
+        ["sleep", "Tab sleep", "Other spaces rest and free up memory."], ["sound", "Now playing", "Mute a noisy tab or jump to it."],
+        ["library", "Library", "Downloads and closed tabs, by day."], ["restore", "Tabs come back", "Everything reopens after a restart."],
+        ["move", "Move browsers", "One backup file, out and back in."], ["private", "Private", "No account. No tracking."]];
+      const g = Object.assign(document.createElement("div"), { id: "grid" });
+      g.innerHTML = T.map(([k, t, d]) => `<div class="tile"><svg viewBox="0 0 24 24" style="--c:${I[k][0]}">${I[k][1]}</svg><div><b>${t}</b><span>${d}</span></div></div>`).join("");
+      document.body.insertBefore(g, $("#hook"));
+      await load("side2", "dark&tint=22"); cur = "side2"; noDupes(); await W().chrome.bookmarks.removeTree(fake().folders.research.id);
+      Object.assign(frames.side2.parentElement.style, { left: "990px", top: "var(--top)", width: "238px", height: "var(--h)" });
+      await settle(500);
+    } },
+};
+
+// ---------- the film ----------
+// Scene starts in seconds. make.mjs lays the voice lines on these same marks.
+const MARKS = [0, 3.4, 9.7, 17.2, 22.2, 27.4, 35.2, 40.2, 44.8, 51.2];
+window.MARKS = MARKS;
+let T0 = 0;
+const at = async (s, t) => { const d = (MARKS[s] + t) * 1000 - (performance.now() - T0); if (d > 0) await sleep(d); };
+async function scene(i, bg, copy) { await at(i, 0); setBg(bg); setCopy(copy); }
+async function prep() {
+  setBg("blue", true);
+  $("#copy").classList.add("out"); $("#brand").style.opacity = 0; $("#win").classList.add("out");
+  $("#strip").innerHTML = Array.from({ length: 36 }, (_, i) => `<i class="${i === 21 ? "on" : ""}" style="--c:${["#e8523a", "#2f7de6", "#2e9b62", "#e9a31c", "#7b5cf0", "#d6408f"][i % 6]}"></i>`).join("");
+  $("#hook").style.transition = "none"; $("#hook").classList.add("on");
+  await load("side", "row=33"); await W().chrome.bookmarks.removeTree(fake().folders.research.id); await settle(400); syncPage();
+}
+window.play = async () => {
+  T0 = performance.now(); window.t0wall = Date.now() / 1000;
+  // 1. Too many tabs? Meet Spaces Plus.
+  $("#hook").style.transition = "";
+  await at(0, 1.9); $("#hook").classList.remove("on"); $("#brand").style.opacity = 1; $("#win").classList.remove("out");
+  $("#copy").innerHTML = copyHtml({ h1: "Meet Spaces Plus.", p: "Your tabs, finally in order." }); $("#copy").classList.remove("out");
+
+  // 2. spaces
+  await scene(1, "blue", { h1: "A space for every part of your day.", p: "Work, life, study. Each one keeps its own tabs and pins." });
+  await at(1, 1.5); await click(q("#chips > :nth-child(2)"), 700);
+  await at(1, 3.1); await click(q("#chips > :nth-child(3)"), 450);
+  await at(1, 4.7); await click(q("#chips > :nth-child(1)"), 450);
+
+  // 3. folders
+  await scene(2, "pink", { tag: "New", h1: "Folders for pinned tabs.", p: "Drag tabs in. Fold them away." });
+  await at(2, 0.9); await dragTo(row("#today", "Pricing page draft"), row("#pins", "Design"));
+  await at(2, 4.6); await click(row("#pins", "Design"), 560, 0.3);
+
+  // 4. rename
+  await scene(3, "orange", { tag: "New", h1: "Name any tab.", p: "Double-click, type, done." });
+  await at(3, 0.8); { const r = row("#today", "Release checklist 4.2"); await moveTo(r, 600, 0.4); tap(); await sleep(130); tap();
+    r.dispatchEvent(new (W().MouseEvent)("dblclick", { bubbles: true })); await settle(350);
+    const inp = q("input.rename"); await type(inp, "Ship list"); await sleep(450);
+    inp.dispatchEvent(new (W().KeyboardEvent)("keydown", { key: "Enter", bubbles: true })); }
+
+  // 5. duplicates
+  await scene(4, "teal", { tag: "New", h1: "Close duplicates in one click.", p: "The same page open twice? Gone." });
+  await at(4, 1.7); await click(q("#dupes"), 700, 0.5, 0.5);
+
+  // 6. auto-archive
+  await scene(5, "green", { tag: "New", h1: "Old tabs archive themselves.", p: "Not used in days? They wait in Archived Tabs. One click brings them back." });
+  const old = ["Signup spec", "Weekly metrics", "Standup notes · Tue"];
+  await at(5, 0.7); fake().edit((ts) => { ts.forEach((t) => old.includes(t.title) && (t.discarded = true)); });
+  await at(5, 1.7); {
+    const gone = fake().tabs().filter((t) => old.includes(t.title)).map((t) => ({ url: t.url, title: t.title, space: "s1", at: Date.now() }));
+    fake().edit((ts) => ts.filter((t) => !old.includes(t.title)));
+    await fake().set("local", { archive: [...gone, ...fake().store.local.archive], settings: { ...fake().store.local.settings, archiveAfter: 168 } });
+    await fake().set("session", { archived: { n: 3, at: Date.now() } });
+  }
+  await at(5, 3.0); await click(q("#library"), 650, 0.5, 0.5);
+  await at(5, 4.0); await click(qa("#libnav button").find((b) => /Archived/.test(b.title + b.textContent)), 420, 0.5, 0.4);
+  await at(5, 5.3); await click(q("#liblist .litem, #liblist .row, #liblist > :not(.lhead):not(.ltip)") , 500, 0.45);
+  await at(5, 6.5); await click(q("#libback"), 420, 0.5, 0.5);
+
+  // 7. sound
+  await scene(6, "violet", { tag: "New", h1: "Sound, one click away.", p: "Mute a noisy tab, or jump straight to it." });
+  await at(6, 1.2); await click(q("#media .now .ib"), 650, 0.5, 0.5);
+  await at(6, 2.5); await click(q("#media .now .ib"), 150, 0.5, 0.5);
+  await at(6, 3.4); { const n = q("#media .now .label"); await moveTo(n, 380, 0.4); tap(); await sleep(90); n.click(); await fake().set("session", { "active:1": "s2" }); }
+
+  // 8. any width, any look
+  await scene(7, "blue", { h1: "Any width. Any look.", p: "A slim icon strip or a roomy sidebar. Light or dark." });
+  await at(7, 0.3); await fake().set("session", { "active:1": "s1" }); fake().edit((ts) => { ts.forEach((t) => (t.active = t.title === "Launch plan · Q4")); });
+  const edge = async (w, ms = 700) => { // drag the sidebar's edge
+    const f = frames.side, r = f.getBoundingClientRect();
+    cursor.style.transitionDuration = `${ms}ms, ${ms}ms, .3s`; f.style.transition = `width ${ms}ms cubic-bezier(.3,.1,.2,1)`;
+    cursor.style.left = r.left + w - 4 + "px"; f.style.width = w + "px"; await sleep(ms + 80);
+  };
+  await at(7, 0.8); { const r = frames.side.getBoundingClientRect(); cursor.classList.remove("hide"); cursor.style.transitionDuration = ".5s, .5s, .3s"; cursor.style.left = r.right - 4 + "px"; cursor.style.top = r.top + 330 + "px"; await sleep(560); tap(); }
+  await at(7, 1.5); await edge(58);
+  await at(7, 2.6); await edge(320);
+  await at(7, 3.6); await fake().set("local", { settings: { ...fake().store.local.settings, theme: "dark" } });
+
+  // 9. outro
+  await at(8, 0); setBg("violet"); $("#copy").classList.add("out"); $("#win").classList.add("out"); $("#brand").style.opacity = 0; cursor.classList.add("hide");
+  await at(8, 0.4); $("#outro").classList.add("on");
+  await at(9, 0);
+};
+
+const TILES = {
+  thumb: { bg: "violet", copy: { h1: "Tame your tabs.", p: "Vertical tabs, spaces and folders for Chrome." },
+    wins: [{ left: 560, top: 78, w: 300, h: 640, rot: -2.5, space: "s1" }, { left: 906, top: 36, w: 300, h: 640, rot: 2, space: "s2" }] },
+  marquee: { bg: "violet", copy: { h1: "Your tabs, finally in order.", p: "Spaces, folders, pinned tabs, split view and a command bar. Any width, any look." },
+    wins: [{ left: 648, top: 70, w: 244, h: 640, space: "s1" }, { left: 906, top: 40, w: 244, h: 640, space: "s3" }, { left: 1164, top: 100, w: 244, h: 640, space: "s2" }] },
+  small: { bg: "violet", copy: { h1: "Your tabs, in order.", p: "Vertical tabs, spaces and folders for Chrome." }, wins: [{ left: 236, top: -92, w: 256, h: 480, space: "s1" }] },
+};
+if (Q.has("tile")) {
+  const name = Q.get("tile"), t = TILES[name];
+  document.body.classList.add("tile", "t-" + name);
+  setBg(t.bg, true); setCopy(t.copy, true);
+  for (const [i, w] of t.wins.entries()) {
+    const id = "side" + (i + 2);
+    await load(id); cur = id; noDupes();
+    if (w.space !== "s1") await fake().set("session", { "active:1": w.space });
+    Object.assign(frames[id].parentElement.style, { left: w.left + "px", top: w.top + "px", width: w.w + "px", height: w.h + "px", transform: w.rot ? `rotate(${w.rot}deg)` : "" });
+  }
+  await settle(600);
+} else if (VIDEO) await prep();
+else {
+  const s = SHOTS[Q.get("shot") || 1];
+  document.body.classList.toggle("duo", !!s.duo); document.body.classList.toggle("more", !!s.more);
+  setBg(s.bg, true); setCopy(s.copy, true);
+  await s.go(); syncPage();
+}
+scrollTo(0, 0);
+await sleep(300);
+window.ready = true;
+</script>

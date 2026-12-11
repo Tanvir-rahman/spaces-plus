@@ -38,6 +38,7 @@ const SECTIONS = [
     { key: "showNew", label: "New Tab button" },
     { key: "showClear", label: "Clear button" },
     { key: "showHints", label: "Hint when a space has no pinned tabs" },
+    { key: "showMedia", label: "Now playing bar", note: "Shows a tab that's playing sound when you're on another tab. Click it to go there, or mute it." },
     { key: "showDock", label: "Space switcher", note: "Without it, switch with ⌘1–9, Option+Shift+arrows, or a sideways swipe." },
   ]],
   ["Size", [
@@ -91,12 +92,18 @@ const SECTIONS = [
   ["Behaviour", [
     { key: "sleepOnSwitch", label: "Sleep other spaces when switching", note: "Frees memory. Tabs reload when you come back." },
     { key: "autoGroup", label: "Put new tabs in the current space" },
+    { key: "archiveAfter", label: "Archive tabs you haven't used in", wrap: true, seg: core.ARCHIVE_AFTER,
+      note: "Tabs left unopened for that long close on their own and wait in Archived Tabs (the gear at the bottom of the sidebar), where one click brings them back. Pinned tabs, Favorites and tabs playing sound always stay." },
     { key: "restoreTabs", label: "Bring tabs back when Chrome opens", note: "Spaces Plus remembers each space's open tabs. If Chrome starts without them, they come back asleep. Works on its own." },
     { label: "Chrome's own restore", note: "Also set Chrome to “Continue where you left off”. Then Chrome keeps history and scroll position too, and the backup only fills gaps. Do it in each Chrome profile.",
       button: ["Open Chrome setting", () => openUrl("chrome://settings/onStartup")] },
     { label: "Keyboard shortcuts", note: "Option+S opens the sidebar. Change keys in Chrome.", button: ["Edit shortcuts", () => openUrl("chrome://extensions/shortcuts")] },
+    { label: "Welcome tour", note: "A 20-second look around. It shows in the sidebar.", button: ["Show the tour", (e) => {
+      chrome.storage.local.set({ tour: true });
+      e.target.textContent = "Look at the sidebar";
+    }] },
     { label: "Reset look and layout", note: "Spaces and tabs stay as they are.", button: ["Reset", () => {
-      settings = { ...DEFAULTS, mode: settings.mode, dockWidth: settings.dockWidth, sleepOnSwitch: settings.sleepOnSwitch, autoGroup: settings.autoGroup, restoreTabs: settings.restoreTabs };
+      settings = { ...DEFAULTS, mode: settings.mode, dockWidth: settings.dockWidth, sleepOnSwitch: settings.sleepOnSwitch, autoGroup: settings.autoGroup, restoreTabs: settings.restoreTabs, archiveAfter: settings.archiveAfter };
       core.saveSettings(settings);
       refresh();
     }] },
@@ -116,7 +123,7 @@ const updaters = []; // refresh() calls these so every control shows the current
 function refresh() { for (const u of updaters) u(settings); }
 
 function item(def) {
-  const row = el("div", "item");
+  const row = el("div", "item" + (def.wrap ? " wrap" : ""));
   const label = el("label", null, def.label);
   if (def.note) label.append(el("span", "note", def.note));
   row.append(label);

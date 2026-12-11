@@ -1,4 +1,5 @@
-import { getSpaces, getActive, setActive, setLastTab, spaceOfGroup, addToSpace, stepSpace, switchSpace, getSettings, saveSettings, sleepWhenReady, resetAll } from "./core.js";
+import { getSpaces, getActive, setActive, setLastTab, spaceOfGroup, addToSpace, stepSpace, switchSpace, getSettings, saveSettings, sleepWhenReady, resetAll,
+  getLinks, getArchive, saveArchive, pinTree, flatPins } from "./core.js";
 
 const session = chrome.storage.session;
 
@@ -78,7 +79,8 @@ async function attachTo(mainId) {
 async function openDock() {
   const old = await getDock();
   if (old && await alive(old.id)) return chrome.windows.update(old.id, { focused: true });
-  const main = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+  const main = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+  if (!main) return; // no browser window to sit beside
   if (main.state !== "normal") await chrome.windows.update(main.id, { state: "normal" }); // a full-screen window can't share the screen
   const m = await win(main.id);
   const { dockWidth } = await getSettings();
@@ -87,7 +89,9 @@ async function openDock() {
     left: m.left, top: m.top, width: dockWidth, height: m.height,
   });
   await setDock({ id: dock.id, main: m.id, right: m.left + m.width });
-  await chrome.windows.update(m.id, { left: m.left + dock.width, width: Math.max(400, m.width - dock.width), focused: true });
+  // Chrome refuses a position that is mostly off-screen: the sidebar still opens, the window just keeps its place.
+  await chrome.windows.update(m.id, { left: m.left + dock.width, width: Math.max(400, m.width - dock.width), focused: true })
+    .catch(() => chrome.windows.update(m.id, { focused: true }).catch(() => {}));
 }
 
 async function closeDock() {
@@ -144,7 +148,8 @@ chrome.windows.onRemoved.addListener(async (id) => {
 });
 
 // Floating mode opens the sidebar right after install or update, so you see it without hunting for the button.
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === "install") await chrome.storage.local.set({ tour: true }); // the sidebar greets new users with a short tour
   if ((await getSettings()).mode === "window") setTimeout(openDock, 500);
 });
 
@@ -191,6 +196,7 @@ chrome.tabs.onCreated.addListener((created) => {
 
 // Clicking a tab in Chrome's tab strip moves you to its space.
 chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
+  if (Date.now() - tidied > 10 * 60e3) tidySoon(3000);
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   const space = tab && await spaceOfGroup(tab.groupId);
   if (!space) return setTimeout(async () => adopt(await chrome.tabs.get(tabId).catch(() => null)), 400);
@@ -199,9 +205,10 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
 });
 
 chrome.commands.onCommand.addListener(async (cmd) => {
-  const win = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
-  if (cmd === "next-space") stepSpace(win.id, 1);
-  if (cmd === "prev-space") stepSpace(win.id, -1);
+  const win = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+  if (!win) return;
+  if (cmd === "next-space") stepSpace(win.id, 1).catch(() => {});
+  if (cmd === "prev-space") stepSpace(win.id, -1).catch(() => {});
 });
 
 // ---------- backup: every space's open tabs survive Chrome closing ----------
@@ -210,7 +217,8 @@ chrome.commands.onCommand.addListener(async (cmd) => {
 const REAL = /^(https?|file):/;
 let restoring = false, snapTimer, restoreRun = Promise.resolve();
 
-function snapshotSoon() { clearTimeout(snapTimer); snapTimer = setTimeout(snapshot, 1500); }
+// Chrome answers "No current window" when the last window has just closed: nothing to save then, the last backup stays.
+function snapshotSoon() { clearTimeout(snapTimer); snapTimer = setTimeout(() => snapshot().catch(() => {}), 1500); }
 async function snapshot() {
   if (restoring) return;
   const [spaces, tabs, groups] = await Promise.all([getSpaces(), chrome.tabs.query({ windowType: "normal" }), chrome.tabGroups.query({})]);
@@ -294,3 +302,41 @@ chrome.windows.onCreated.addListener((w) => {
     await afterRestore();
   }, 1500);
 }, { windowTypes: ["normal"] });
+
+// ---------- auto-archive: tabs you haven't used for a while close and wait in Archived Tabs ----------
+// Always kept: pinned tabs, Favorites, the tab you're on, tabs playing sound, split views.
+// ponytail: no alarm (that needs a new permission). It runs when you switch tabs, at most every 10 minutes.
+let tidied = 0, tidyTimer;
+function tidySoon(ms) {
+  tidied = Date.now();
+  clearTimeout(tidyTimer);
+  tidyTimer = setTimeout(() => tidy().catch(() => {}), ms); // no window open: nothing to tidy
+}
+async function tidy() {
+  const { archiveAfter } = await getSettings();
+  if (restoring || !archiveAfter) return;
+  const before = Date.now() - archiveAfter * 36e5;
+  const [spaces, tabs, groups, links] = await Promise.all([getSpaces(), chrome.tabs.query({ windowType: "normal" }), chrome.tabGroups.query({}), getLinks()]);
+  const spaceOf = new Map(groups.map((g) => [g.id, spaces.find((s) => s.name === g.title)]));
+  const linked = new Set(Object.values(links));
+  // No lastAccessed (older Chrome) means "unknown": the tab stays.
+  let old = tabs.filter((t) => t.lastAccessed && t.lastAccessed < before && spaceOf.get(t.groupId)
+    && !t.active && !t.pinned && !t.audible && !linked.has(t.id) && !(t.splitViewId > -1));
+  if (!old.length) return;
+  // The sidebar matches pinned tabs to their bookmarks only while it's open. Until then, a tab showing a pinned page counts as pinned.
+  const pinned = new Map();
+  for (const s of new Set(old.map((t) => spaceOf.get(t.groupId)))) pinned.set(s, new Set(flatPins(await pinTree(s.folderId)).map((b) => b.url)));
+  old = old.filter((t) => !pinned.get(spaceOf.get(t.groupId)).has(t.url));
+  if (!old.length) return;
+  const at = Date.now();
+  const keep = old.filter((t) => t.url && !/^(chrome:\/\/newtab|about:blank)/.test(t.url)) // empty new tabs just close
+    .map((t) => ({ url: t.url, title: t.title, space: spaceOf.get(t.groupId).id, at }));
+  await saveArchive([...keep, ...(await getArchive())]); // saved first: a tab is never closed without being listed
+  await chrome.tabs.remove(old.map((t) => t.id));
+  await session.set({ archived: { n: old.length, at } });
+}
+// Picking a time in Customize or the welcome tour applies it right away.
+chrome.storage.onChanged.addListener((c, area) => {
+  const was = c.settings?.oldValue?.archiveAfter || 0, now = c.settings?.newValue?.archiveAfter || 0;
+  if (area === "local" && now && now !== was) tidySoon(4000);
+});

@@ -55,6 +55,8 @@ FAVORITES AND PINNED TABS
 • Pinned tabs for each space. Close them and they stay in the list, ready to reopen
 • "Go back to pinned page" returns a pinned tab to where it started
 • Drag tabs between Favorites, pinned and open tabs, or reorder by dragging
+• Folders: group pinned tabs into folders. Drop a tab on a folder, click to fold it away
+• Rename any tab: double-click its name and type your own
 • Saved as bookmarks, so they sync with your Google account when Chrome sync is on
 
 SPLIT VIEW
@@ -71,6 +73,12 @@ COMMAND BAR
 LIBRARY
 • Downloads grouped by day, with search. Open a file, show it in its folder, copy its link
 • Archived tabs: recently closed tabs and windows, one click to bring them back
+• Auto-archive (optional): tabs you haven't used in 12 hours, a day, a week or a month close on their own and wait in the archive. Pinned tabs always stay
+
+STAY TIDY
+• One click closes tabs that are open twice in a space
+• Now playing bar: when a tab plays sound and you're somewhere else, it shows at the bottom. Click to jump back or mute it
+• A 20-second welcome tour shows new users around
 • All your spaces at a glance
 
 NEVER LOSE TABS
@@ -116,12 +124,16 @@ Made by AppMotives, an independent product studio.
 Questions or ideas? Email support@appmotives.com or visit https://appmotives.com/
 ```
 
-**Screenshots** (1280×800): upload in this order from the `screenshots` folder
+**Screenshots** (1280×800): the store takes five. Upload in this order from the `screenshots` folder
 1. 1-hero.png: "Your tabs, finally in order."
-2. 2-spaces.png: "A space for every part of your day."
-3. 3-split-view.png: "Two tabs. One view."
-4. 4-any-width.png: "Any width. Any look."
-5. 5-find-anything.png: "Find anything. Lose nothing."
+2. 2-folders.png: "Folders for your pinned tabs."
+3. 3-tidy.png: "A sidebar that tidies itself."
+4. 4-split-view.png: "Two tabs. One view."
+5. 5-everything-else.png: "And everything else." (rename, auto-archive, duplicates, any width, look, search, sleep, now playing, library, restore, move browsers, private)
+
+**Promo video**: `youtube/spaces-plus-promo.mp4` (51 s, 1080p, voice-over and music). Upload it to YouTube, then paste the link in the store listing's video field. Details in `youtube/YOUTUBE.md`.
+
+All of these are made by `node tools/promo/make.mjs shots|tiles|video` (needs Brave and ffmpeg).
 
 **Store icon** (128×128): `icon128.png`
 

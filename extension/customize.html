@@ -24,6 +24,8 @@
   .item > label:first-child, .item > .name { flex: 1; min-width: 0; }
   .note { display: block; font-size: 12.5px; color: var(--dim); margin-top: 2px; }
   .item[hidden] { display: none; }
+  .item.wrap { flex-wrap: wrap; gap: 10px; padding-bottom: 12px; }
+  .item.wrap > label { flex-basis: 100%; }
 
   /* switch */
   .sw { appearance: none; width: 38px; height: 22px; border-radius: 11px; background: var(--line); position: relative; cursor: pointer; flex: none; margin: 0; transition: background .15s; }

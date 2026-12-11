@@ -24,6 +24,8 @@ const ICONS = {
   stack: '<rect x="5" y="2.5" width="8.5" height="9" rx="1.6"/><path d="M3 5.2v7a1.6 1.6 0 0 0 1.6 1.6H10"/>',
   left: '<path d="M13 8H3.5M7.2 4.3 3.5 8l3.7 3.7"/>',
   down: '<path d="M8 3.5v9M4.5 9 8 12.5 11.5 9"/>',
+  folder: '<path d="M2.5 5.2a1.5 1.5 0 0 1 1.5-1.5h2.3l1.4 1.5H12a1.5 1.5 0 0 1 1.5 1.5v4.6a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z"/>',
+  folderOpen: '<path d="M2.5 10.8V5.2a1.5 1.5 0 0 1 1.5-1.5h2.3l1.4 1.5H11a1.5 1.5 0 0 1 1.5 1.5v.6"/><path d="M4.9 7.3h8.3a.8.8 0 0 1 .76 1.07l-1.2 3.4a1.5 1.5 0 0 1-1.42 1.03H3.6a1.1 1.1 0 0 1-1.04-1.47l1.4-3.36a1 1 0 0 1 .94-.67z"/>',
   globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.4 2.3 5.5S9.6 11.9 8 13.5C6.4 11.9 5.7 10.1 5.7 8S6.4 4.1 8 2.5z"/>',
 };
 const svg = (n) => `<svg viewBox="0 0 16 16">${ICONS[n]}</svg>`; // constants only, never page data
@@ -65,17 +67,20 @@ function prettyUrl(node, url) {
     node.append(h, u.pathname.length > 1 ? u.pathname : "");
   } catch { node.append(url); }
 }
-function toast(msg) {
+function toast(msg, ms = 1400) {
   const t = $("#toast");
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => (t.hidden = true), 1400);
+  toast.t = setTimeout(() => (t.hidden = true), ms);
 }
 const copy = (text) => navigator.clipboard.writeText(text).then(() => toast("Link copied"));
 
 // ---------- state ----------
 let winId, spaces = [], active, tabs = [], groups = [], links = {}, favs = [], pins = [], settings = {}, group;
+// tree: the space's pinned tabs with their folders (pins is the same list, flat). names: your own names for open tabs.
+let tree = [], names = {}, openFolders = [];
+let wantTour = false; // set on first install; the next draw starts the welcome tour
 let favFolder;
 const tabById = (id) => tabs.find((t) => t.id === id);
 const bmById = (id) => [...pins, ...favs].find((b) => b.id === id);
@@ -86,27 +91,48 @@ const linkOf = (tabId) => Object.keys(links).find((k) => links[k] === tabId);
 let chain = Promise.resolve();
 // A tab, window or group closed between a render and a click: the redraw that follows already fixes the view.
 const gone = (e) => /^No (tab|window|group) with id/.test(e?.message);
-const serial = (fn) => (chain = chain.then(fn).catch((e) => gone(e) || console.error(e)));
-let timer;
-function queue() { clearTimeout(timer); timer = setTimeout(() => serial(async () => { await load(); render(); }), 50); }
+// A step Chrome never answers must not freeze the sidebar for good: after 15 s the queue moves on.
+// A dialog waiting for your answer is not stuck, so it keeps waiting.
+const STALL = 15000;
+const guard = (fn) => () => new Promise((done, fail) => {
+  const tick = setInterval(() => {
+    if (!$("#dialog").hidden) return;
+    clearInterval(tick);
+    console.warn("Spaces Plus: a step took too long and was skipped:", String(fn).slice(0, 160));
+    done();
+  }, STALL);
+  Promise.resolve().then(fn).then(done, fail).finally(() => clearInterval(tick));
+});
+const serial = (fn) => (chain = chain.then(guard(fn)).catch((e) => gone(e) || console.error(e)));
+let timer, waiting = 0;
+// Redraw 50 ms after things go quiet. Events can keep coming for as long as a page loads or
+// animates its title, so a redraw is never put off for more than a quarter of a second.
+function queue() {
+  clearTimeout(timer);
+  waiting ||= Date.now();
+  timer = setTimeout(() => { waiting = 0; serial(async () => { await load(); render(); }); }, Date.now() - waiting > 250 ? 0 : 50);
+}
 const act = (fn) => serial(fn).then(queue);
 // Opening something from the floating window hands keyboard focus back to the page.
-const open = (fn) => act(async () => { await fn(); if (docked) await chrome.windows.update(winId, { focused: true }).catch(() => {}); });
+// Not while a name is being typed: taking focus away would end the rename.
+const open = (fn) => act(async () => { await fn(); if (docked && !editing) await chrome.windows.update(winId, { focused: true }).catch(() => {}); });
 
 async function load() {
   spaces = await core.syncSpaces(winId);
   active = await core.getActive(winId, spaces);
   favFolder = (await core.folders()).favs;
-  [tabs, groups, links, settings, favs, pins] = await Promise.all([
+  [tabs, groups, links, settings, favs, tree, names, openFolders] = await Promise.all([
     chrome.tabs.query({ windowId: winId }),
     chrome.tabGroups.query({ windowId: winId }),
     core.getLinks(),
     core.getSettings(),
     chrome.bookmarks.getChildren(favFolder),
-    chrome.bookmarks.getChildren(active.folderId),
+    core.pinTree(active.folderId),
+    chrome.storage.session.get("names").then((x) => x.names || {}), // ponytail: by tab id, so a name lasts until Chrome restarts; pin the tab to keep it
+    chrome.storage.local.get("openFolders").then((x) => x.openFolders || []),
   ]);
   favs = favs.filter((b) => b.url);
-  pins = pins.filter((b) => b.url);
+  pins = core.flatPins(tree);
   group = groups.find((g) => g.title === active.name);
 
   // Keep the bookmark -> tab links honest: drop dead tabs, re-attach tabs that match by URL.
@@ -135,7 +161,7 @@ async function load() {
 const saveLinks = () => core.saveLinks(links);
 
 // ---------- render ----------
-const SHOW = { showNav: "nav", showUrl: "url", showFavs: "favs", showHead: "head", showNew: "new", showClear: "clear", showDock: "dock", showHints: "hints" };
+const SHOW = { showNav: "nav", showUrl: "url", showFavs: "favs", showHead: "head", showNew: "new", showClear: "clear", showDock: "dock", showHints: "hints", showMedia: "media" };
 const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 function applyLook() {
   const st = settings, root = document.documentElement, b = document.body;
@@ -176,7 +202,9 @@ function render() {
   renderFavs();
   renderSpace();
   renderDock();
+  renderMedia();
   updateMore();
+  if (wantTour && innerWidth >= 200) { wantTour = false; startTour(); } // too narrow for the cards: it waits until the sidebar is wider
 }
 
 function renderTop() {
@@ -202,8 +230,9 @@ function renderFavs() {
   }));
 }
 
-function row({ title, url, icon, tab, faded, on }) {
+function row({ id, title, url, icon, tab, faded, on }) {
   const r = el("div", "row" + (on ? " on" : "") + (faded ? " faded" : ""));
+  if (id) r.dataset.id = id;
   r.title = [title, url].filter(Boolean).join("\n");
   r.append(favicon(icon, url, title), el("span", "label", title || host(url) || "New Tab"));
   if (tab && (tab.audible || tab.mutedInfo?.muted)) {
@@ -216,32 +245,71 @@ function row({ title, url, icon, tab, faded, on }) {
   return r;
 }
 
+const nameOf = (t) => names[t.id] || t.title;
+const isOpen = (f) => openFolders.includes(f.id);
+const pinKey = (n) => (n.url ? [n.id, n.title, n.url, tabKey(tabById(links[n.id]))] : [n.id, n.title, isOpen(n), n.children.map(pinKey)]);
+
+function pinRow(b) {
+  const t = tabById(links[b.id]);
+  const r = row({ id: b.id, title: b.title || t?.title, url: t?.url || b.url, icon: t?.favIconUrl, tab: t, faded: !t || t.discarded, on: t?.active });
+  if (t) r.append(iconBtn("minus", "Close (stays pinned)", () => chrome.tabs.remove(t.id)));
+  r.onclick = () => open(() => openPin(b));
+  r.ondblclick = () => renamePin(b);
+  r.oncontextmenu = (e) => menu(e, pinMenu(b, t));
+  draggable(r, { kind: "pin", id: b.id });
+  dropZone(r, (d) => dropOnPins(d, b));
+  return r;
+}
+function folderRow(f) {
+  const r = el("div", "row folder");
+  r.dataset.id = f.id;
+  r.title = f.title;
+  const n = core.flatPins([f]).length;
+  r.append(Object.assign(el("span", "fi"), { innerHTML: svg(isOpen(f) ? "folderOpen" : "folder") }), el("span", "label", f.title || "Folder"));
+  if (!isOpen(f) && n) r.append(el("span", "count", n));
+  r.onclick = () => act(() => setOpen(f.id, !isOpen(f)));
+  r.oncontextmenu = (e) => menu(e, folderMenu(f));
+  draggable(r, { kind: "folder", id: f.id });
+  // A folder dropped on a folder goes in front of it; anything else goes inside.
+  dropZone(r, (d) => (d.kind === "folder" ? dropOnPins(d, f) : dropInFolder(d, f)), () => r.classList.toggle("into", drag.kind !== "folder"));
+  return r;
+}
+function pinList(nodes) {
+  return nodes.flatMap((n) => {
+    if (n.url) return [pinRow(n)];
+    // A closed folder still shows the tab you're on, so you never lose your place.
+    const inside = isOpen(n) ? n.children : n.children.filter((c) => c.url && tabById(links[c.id])?.active);
+    if (!isOpen(n) && !inside.length) return [folderRow(n)];
+    const kids = el("div", "kids");
+    kids.append(...pinList(inside));
+    if (!n.children.length) kids.append(el("div", "hint", "Drop tabs here"));
+    dropZone(kids, (d) => dropInFolder(d, n));
+    return [folderRow(n), kids];
+  });
+}
+
 function renderSpace() {
+  if (editing) {
+    // Still typing: a redraw would throw the name away. Moved on to the browser window
+    // (a double-click starts a rename, easy to do by accident): finish it, so the list never stays frozen.
+    if (document.hasFocus() && document.activeElement?.classList.contains("rename")) return;
+    endEdit(true);
+  }
   const used = linkedIds();
-  if (!changed("space", [spaceKey(active), settings.showHints, group?.id,
-    pins.map((b) => [b.id, b.title, b.url, tabKey(tabById(links[b.id]))]),
-    tabs.filter((t) => group && t.groupId === group.id && !used.has(t.id)).map(tabKey)])) return;
+  const openTabs = group ? tabs.filter((t) => t.groupId === group.id && !used.has(t.id)) : [];
+  if (!changed("space", [spaceKey(active), settings.showHints, group?.id, tree.map(pinKey), openTabs.map((t) => [tabKey(t), names[t.id]])])) return;
   $("#spacename").textContent = active.name.replace(EMOJI, "").trim() || active.name;
   $("#spacebadge").replaceWith(badge(active, "spacebadge"));
   $("#spacehead").oncontextmenu = (e) => menu(e, spaceMenu(active));
 
   const pinBox = $("#pins");
-  const pinRows = pins.map((b) => {
-    const t = tabById(links[b.id]);
-    const r = row({ title: b.title || t?.title, url: t?.url || b.url, icon: t?.favIconUrl, tab: t, faded: !t || t.discarded, on: t?.active });
-    if (t) r.append(iconBtn("minus", "Close (stays pinned)", () => chrome.tabs.remove(t.id)));
-    r.onclick = () => open(() => openPin(b));
-    r.ondblclick = () => act(() => renamePin(b));
-    r.oncontextmenu = (e) => menu(e, pinMenu(b, t));
-    draggable(r, { kind: "pin", id: b.id });
-    dropZone(r, (d) => dropOnPins(d, b.index));
-    return r;
-  });
-  pinBox.replaceChildren(...pinRows);
-  if (!pins.length) pinBox.append(el("div", "hint", "Drag a tab here to pin it"));
+  pinBox.replaceChildren(...pinList(tree));
+  if (!tree.length) pinBox.append(el("div", "hint", "Drag a tab here to pin it"));
 
-  const openTabs = group ? tabs.filter((t) => t.groupId === group.id && !used.has(t.id)) : [];
   $("#clear").style.display = openTabs.length ? "" : "none";
+  const extra = dupes().length;
+  $("#dupes").hidden = !extra;
+  $("#dupes").textContent = `${extra} duplicate${extra > 1 ? "s" : ""}`;
 
   const add = row({ title: "New Tab" });
   add.classList.add("new");
@@ -258,12 +326,35 @@ function renderSpace() {
   }
   $("#today").replaceChildren(add, ...items.map((t) => {
     if (t instanceof Node) return t;
-    const r = row({ title: t.title, url: t.url || t.pendingUrl, icon: t.favIconUrl, tab: t, faded: t.discarded, on: t.active });
+    const r = row({ id: "t" + t.id, title: nameOf(t), url: t.url || t.pendingUrl, icon: t.favIconUrl, tab: t, faded: t.discarded, on: t.active });
     r.append(iconBtn("x", "Close tab", () => chrome.tabs.remove(t.id)));
     r.onclick = () => open(() => chrome.tabs.update(t.id, { active: true }));
+    r.ondblclick = () => renameTab(t);
     r.oncontextmenu = (e) => menu(e, tabMenu(t));
     draggable(r, { kind: "tab", id: t.id });
     tabDrop(r, t);
+    return r;
+  }));
+  if (editNext) { const start = editNext; editNext = null; start(); } // a folder that was just made: name it straight away
+}
+
+// ---------- now playing: sound from a tab you're not looking at ----------
+// ponytail: mute and jump only. Pausing means running code in the page, which needs a per-site permission.
+function renderMedia() {
+  const playing = tabs.filter((t) => t.audible && !t.active);
+  if (!changed("media", playing.map((t) => [t.id, nameOf(t), t.url, t.favIconUrl, t.mutedInfo?.muted]))) return;
+  const box = $("#media");
+  box.hidden = !playing.length;
+  box.replaceChildren(...playing.map((t) => {
+    const muted = !!t.mutedInfo?.muted;
+    const title = nameOf(t) || host(t.url);
+    const r = el("div", "now" + (muted ? " muted" : ""));
+    r.title = `${muted ? "Muted" : "Playing"}: ${title}\nClick to go to this tab`;
+    const eq = el("span", "eq");
+    eq.append(el("i"), el("i"), el("i"));
+    r.append(favicon(t.favIconUrl, t.url, t.title), el("span", "label", title), eq,
+      iconBtn(muted ? "muted" : "sound", muted ? "Unmute" : "Mute", () => chrome.tabs.update(t.id, { muted: !muted })));
+    r.onclick = () => open(() => chrome.tabs.update(t.id, { active: true }));
     return r;
   }));
 }
@@ -277,8 +368,8 @@ function splitRow(a, b) {
   const r = el("div", "row split" + (a.active || b.active ? " on" : ""));
   for (const t of [a, b]) {
     const h = el("div", "half" + (t.active ? " on" : "") + (t.discarded ? " faded" : ""));
-    h.title = [t.title, t.url].filter(Boolean).join("\n");
-    h.append(favicon(t.favIconUrl, t.url, t.title), el("span", "label", t.title || host(t.url) || "New Tab"));
+    h.title = [nameOf(t), t.url].filter(Boolean).join("\n");
+    h.append(favicon(t.favIconUrl, t.url, t.title), el("span", "label", nameOf(t) || host(t.url) || "New Tab"));
     h.onclick = (e) => { e.stopPropagation(); open(() => chrome.tabs.update(t.id, { active: true })); };
     h.onauxclick = (e) => { if (e.button === 1) act(() => chrome.tabs.remove(t.id)); };
     r.append(h);
@@ -374,20 +465,23 @@ async function openPin(b, space = active) {
   await saveLinks();
 }
 
-async function pinTab(t, index) {
-  if (t.pinned) await chrome.tabs.update(t.id, { pinned: false });
-  const old = linkOf(t.id);
+// A tab changing lists drops its old pin or favorite. Returns the name to carry over (yours, if you gave it one).
+async function unlink(t) {
+  const old = linkOf(t.id), was = old && bmById(old)?.title;
   if (old) { await chrome.bookmarks.remove(old).catch(() => {}); delete links[old]; }
-  const b = await chrome.bookmarks.create({ parentId: active.folderId, title: t.title, url: t.url, index });
+  return was || nameOf(t);
+}
+
+async function pinTab(t, index, parentId = active.folderId) {
+  if (t.pinned) await chrome.tabs.update(t.id, { pinned: false });
+  const b = await chrome.bookmarks.create({ parentId, title: await unlink(t), url: t.url, index });
   links[b.id] = t.id;
   if (!group || t.groupId !== group.id) await core.addToSpace([t.id], active, winId);
   await saveLinks();
 }
 
 async function favTab(t, index) {
-  const old = linkOf(t.id);
-  if (old) { await chrome.bookmarks.remove(old).catch(() => {}); delete links[old]; }
-  const b = await chrome.bookmarks.create({ parentId: favFolder, title: t.title, url: t.url, index });
+  const b = await chrome.bookmarks.create({ parentId: favFolder, title: await unlink(t), url: t.url, index });
   links[b.id] = t.id;
   await chrome.tabs.update(t.id, { pinned: true });
   await saveLinks();
@@ -406,15 +500,114 @@ async function release(b) {
 }
 
 // Move a pin or favorite to another list; an open tab follows it.
-async function convert(b, toFav, index) {
+async function convert(b, toFav, index, parentId = active.folderId) {
   const t = tabById(links[b.id]);
-  if (t) return toFav ? favTab(t, index) : pinTab(t, index);
-  await chrome.bookmarks.move(b.id, { parentId: toFav ? favFolder : active.folderId, index });
+  if (t) return toFav ? favTab(t, index) : pinTab(t, index, parentId);
+  await chrome.bookmarks.move(b.id, { parentId: toFav ? favFolder : parentId, index });
 }
 
-async function renamePin(b) {
-  const name = await ask("Rename", "Name", b.title);
-  if (name) await chrome.bookmarks.update(b.id, { title: name });
+// ---------- rename in place ----------
+// The row's name turns into a text box: Enter or clicking away saves, Esc cancels.
+// Rows with no visible name (Favorites, the thin icon strip) use the small dialog instead.
+let editing = false, editNext, endEdit;
+function rename(id, value, placeholder, save) {
+  const r = document.querySelector(`.row[data-id="${id}"]`), label = r?.querySelector(".label");
+  // Not returned: a menu already runs inside act() and waits for its action. Handing it this promise
+  // would make the queue wait on itself, and the whole sidebar would stop responding.
+  if (!label?.offsetWidth) { act(async () => { const v = await ask("Rename", placeholder || "Name", value); if (v) await save(v); }); return; }
+  const input = Object.assign(el("input", "rename"), { value: value || "", placeholder: placeholder || "", spellcheck: false });
+  editing = true;
+  r.draggable = false;
+  label.replaceWith(input);
+  input.focus();
+  input.select();
+  const end = (keep) => {
+    if (!editing) return;
+    editing = false;
+    delete shown.space; // the row must be redrawn even when nothing changed
+    const v = input.value.trim();
+    if (keep && v !== (value || "")) act(() => save(v)); else queue();
+  };
+  endEdit = end;
+  input.onblur = () => end(true);
+  input.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") end(true); else if (e.key === "Escape") end(false); };
+  input.onclick = input.ondblclick = input.onauxclick = input.oncontextmenu = (e) => e.stopPropagation();
+}
+// An empty name goes back to the page's own title.
+const renamePin = (b) => rename(b.id, b.title, tabById(links[b.id])?.title || host(b.url), (v) => chrome.bookmarks.update(b.id, { title: v }));
+const renameTab = (t) => rename("t" + t.id, nameOf(t), t.title || host(t.url), async (v) => {
+  if (v) names[t.id] = v; else delete names[t.id];
+  await chrome.storage.session.set({ names });
+});
+const renameFolder = (f) => rename(f.id, f.title, "Folder name", (v) => v && chrome.bookmarks.update(f.id, { title: v }));
+
+// ---------- folders in pinned tabs ----------
+const foldersHere = () => tree.filter((n) => !n.url);
+async function setOpen(id, on) {
+  openFolders = openFolders.filter((x) => x !== id);
+  if (on) openFolders.push(id);
+  await chrome.storage.local.set({ openFolders }); // ponytail: ids of deleted folders stay in this list; they're a few bytes each
+}
+// New folder, with a pin inside it if you started from one. It opens ready to be named.
+async function newFolder(first) {
+  const f = await chrome.bookmarks.create({ parentId: active.folderId, title: "New folder", index: first?.parentId === active.folderId ? first.index : 0 });
+  if (first) await chrome.bookmarks.move(first.id, { parentId: f.id });
+  await setOpen(f.id, true);
+  editNext = () => renameFolder(f);
+}
+async function dropInFolder(d, f) {
+  if (d.kind === "folder") return;
+  await dropOnPins(d, { parentId: f.id });
+  await setOpen(f.id, true);
+}
+// Take the pins out, in the same order, and remove the empty folder.
+async function ungroup(f) {
+  for (const [i, c] of f.children.entries()) await chrome.bookmarks.move(c.id, { parentId: f.parentId, index: f.index + i });
+  await chrome.bookmarks.remove(f.id);
+}
+async function deleteFolder(f) {
+  const inside = core.flatPins([f]);
+  if (inside.length && !await confirmBox(`Delete “${f.title}”?`, `Its ${inside.length} pinned tab${inside.length > 1 ? "s are" : " is"} unpinned. Tabs that are open stay open.`, "Delete")) return;
+  for (const b of inside) delete links[b.id]; // their open tabs go back to being ordinary tabs
+  await saveLinks();
+  await chrome.bookmarks.removeTree(f.id);
+}
+function folderMenu(f) {
+  const inside = core.flatPins([f]);
+  const openTabs = inside.map((b) => tabById(links[b.id])).filter(Boolean);
+  return [
+    { label: "Rename", run: () => renameFolder(f) },
+    inside.length && { label: `Open all ${inside.length}`, run: async () => { for (const b of inside) await openPin(b); } },
+    openTabs.length && { label: "Close its open tabs", run: () => chrome.tabs.remove(openTabs.map((t) => t.id)) },
+    "-",
+    ...spaceTargets((s) => dropOnSpace({ kind: "folder", id: f.id }, s)),
+    "-",
+    f.children.length && { label: "Ungroup (keep the pins)", run: () => ungroup(f) },
+    { label: "Delete folder", danger: true, run: () => deleteFolder(f) },
+  ];
+}
+
+// ---------- duplicates ----------
+// Tabs open more than once in this space, minus the one copy that stays:
+// a pinned one, else the one you're on, else one playing sound, else the first.
+function dupes() {
+  if (!group) return [];
+  const used = linkedIds(), keep = new Map(), out = [];
+  const rank = (t) => (used.has(t.id) ? 3 : t.active ? 2 : t.audible ? 1 : 0);
+  for (const t of tabs) {
+    if (t.groupId !== group.id || !t.url) continue;
+    const k = keep.get(t.url);
+    if (!k) keep.set(t.url, t);
+    else if (rank(t) > rank(k)) { out.push(k); keep.set(t.url, t); }
+    else out.push(t);
+  }
+  return out.filter((t) => !used.has(t.id) && !inSplit(t)).map((t) => t.id); // pinned tabs and split views are never closed
+}
+async function closeDupes() {
+  const ids = dupes();
+  if (!ids.length) return;
+  await chrome.tabs.remove(ids);
+  toast(`Closed ${ids.length} duplicate tab${ids.length > 1 ? "s" : ""}`, 2200);
 }
 
 async function moveTabToSpace(t, space) {
@@ -473,24 +666,25 @@ function draggable(node, data) {
     drag = null;
     node.classList.remove("dragsrc");
     document.body.classList.remove("dragging");
-    document.querySelectorAll(".over, .splitover").forEach((n) => n.classList.remove("over", "splitover"));
+    document.querySelectorAll(".over, .splitover, .into").forEach((n) => n.classList.remove(...HOVER));
   });
 }
+const HOVER = ["over", "splitover", "into"];
 // Only space chips (anySpace) accept a dragged space; everything else ignores it.
 function dropZone(node, onDrop, hover, anySpace) {
   node.addEventListener("dragover", (e) => {
     if (!drag || (drag.kind === "space" && !anySpace)) return;
     e.preventDefault();
     e.stopPropagation();
-    document.querySelectorAll(".over").forEach((n) => n !== node && n.classList.remove("over", "splitover"));
+    document.querySelectorAll(".over").forEach((n) => n !== node && n.classList.remove(...HOVER));
     node.classList.add("over");
     hover?.(e);
   });
-  node.addEventListener("dragleave", (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove("over", "splitover"); });
+  node.addEventListener("dragleave", (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove(...HOVER); });
   node.addEventListener("drop", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    node.classList.remove("over", "splitover");
+    node.classList.remove(...HOVER);
     const d = drag;
     drag = null;
     document.body.classList.remove("dragging");
@@ -512,18 +706,22 @@ function tabDrop(r, t) {
 }
 
 async function dropOnFavs(d, index) {
+  if (d.kind === "folder") return;
   if (d.kind === "tab") return favTab(tabById(d.id), index);
   const b = bmById(d.id);
   if (d.kind === "pin") return convert(b, true, index);
   if (d.kind === "fav" && index != null) return chrome.bookmarks.move(b.id, { parentId: favFolder, index });
 }
-async function dropOnPins(d, index) {
-  if (d.kind === "tab") return pinTab(tabById(d.id), index);
+// Where it lands: in front of a pin or folder ({ parentId, index }), inside a folder ({ parentId }), or at the end of the pins.
+async function dropOnPins(d, { parentId = active.folderId, index } = {}) {
+  if (d.kind === "tab") return pinTab(tabById(d.id), index, parentId);
+  if (d.kind === "folder") return parentId === active.folderId && chrome.bookmarks.move(d.id, { parentId, index }); // folders don't nest
   const b = bmById(d.id);
-  if (d.kind === "fav") return convert(b, false, index);
-  if (d.kind === "pin") return chrome.bookmarks.move(b.id, { parentId: active.folderId, index });
+  if (d.kind === "fav") return convert(b, false, index, parentId);
+  if (d.kind === "pin") return chrome.bookmarks.move(b.id, { parentId, index });
 }
 async function dropOnToday(d, target) {
+  if (d.kind === "folder") return;
   if (d.kind !== "tab") return release(bmById(d.id));
   const t = tabById(d.id);
   if (!target || t.id === target.id) return group && t.groupId !== group.id && core.addToSpace([t.id], active, winId);
@@ -533,6 +731,12 @@ async function dropOnToday(d, target) {
 async function dropOnSpace(d, s) {
   if (d.kind === "space") return core.placeSpace(d.id, spaces.findIndex((x) => x.id === s.id));
   if (d.kind === "tab") return moveTabToSpace(tabById(d.id), s);
+  if (d.kind === "folder") { // the folder moves with its pins; their open tabs follow
+    const ids = core.flatPins(tree.filter((n) => n.id === d.id)).map((b) => links[b.id]).filter(tabById);
+    await chrome.bookmarks.move(d.id, { parentId: s.folderId });
+    if (ids.length) await core.addToSpace(ids, s, winId);
+    return;
+  }
   const b = bmById(d.id);
   const t = tabById(links[b.id]);
   await chrome.bookmarks.move(b.id, { parentId: s.folderId });
@@ -565,7 +769,7 @@ function menu(e, items) {
 }
 function hideMenu() { $("#menu").hidden = true; }
 addEventListener("click", (e) => { if (!$("#menu").contains(e.target)) hideMenu(); });
-addEventListener("blur", hideMenu);
+addEventListener("blur", () => { hideMenu(); endEdit?.(true); }); // leaving the sidebar also ends a rename
 
 const spaceTargets = (fn) => {
   const others = spaces.filter((s) => s.id !== active.id);
@@ -584,7 +788,9 @@ function tabMenu(t) {
     ...others.map((x) => ({ label: (x.title || host(x.url) || "Tab").slice(0, 40), run: trySplit(() => splitWith(t, x)) })),
     inSplit(t) && { label: "Separate split view", run: () => chrome.tabs.unsplit(t.splitViewId) },
     (canSplit && !t.pinned) && "-",
+    { label: "Rename", run: () => renameTab(t) },
     { label: `Pin to “${active.name}”`, run: () => pinTab(t) },
+    ...foldersHere().map((f) => ({ label: `Pin to folder “${f.title}”`, run: () => dropInFolder({ kind: "tab", id: t.id }, f) })),
     { label: "Add to Favorites", run: () => favTab(t) },
     "-",
     ...spaceTargets((s) => moveTabToSpace(t, s)),
@@ -602,6 +808,11 @@ function pinMenu(b, t) {
     t && t.url !== b.url && { label: "Go back to pinned page", run: () => chrome.tabs.update(t.id, { url: b.url }) },
     t && { label: "Save current page as pin", run: () => chrome.bookmarks.update(b.id, { url: t.url }) },
     { label: "Copy link", run: () => copy(t?.url || b.url) },
+    "-",
+    { head: "Folder" },
+    ...foldersHere().filter((f) => f.id !== b.parentId).map((f) => ({ label: f.title, run: () => dropInFolder({ kind: "pin", id: b.id }, f) })),
+    { label: "New folder", run: () => newFolder(b) },
+    b.parentId !== active.folderId && { label: "Move out of folder", run: () => chrome.bookmarks.move(b.id, { parentId: active.folderId }) },
     "-",
     { label: "Move to Favorites", run: () => convert(b, true) },
     ...spaceTargets((s) => dropOnSpace({ kind: "pin", id: b.id }, s)),
@@ -630,7 +841,9 @@ function spaceMenu(s) {
     ...COLOR_NAMES.map((c) => ({ label: c[0].toUpperCase() + c.slice(1), dot: COLORS[c].dot, check: !s.hex && s.color === c, run: () => core.recolorSpace(s.id, c) })),
     { label: "Icon, custom colour…", run: customize },
     "-",
+    s.id === active.id && { label: "New folder for pinned tabs", run: () => newFolder() },
     { label: "Put open tabs to sleep", run: () => sleepSpace(s) },
+    s.id === active.id && dupes().length && { label: `Close ${dupes().length} duplicate tab${dupes().length > 1 ? "s" : ""}`, run: closeDupes },
     s.id === active.id && { label: "Close all open tabs", run: () => clearToday() },
     "-",
     { label: "Library…", run: () => openLib() },
@@ -753,6 +966,21 @@ async function drawLib() {
 
   if (libView === "archive") {
     const list = [];
+    // Tabs closed by auto-archive are kept by Spaces Plus; tabs you closed yourself come from Chrome's "recently closed".
+    for (const a of await core.getArchive()) {
+      if (!hit(a.title, a.url)) continue;
+      const home = spaces.find((s) => s.id === a.space);
+      list.push({ at: a.at, node: litem({ icon: favicon(null, a.url, a.title), title: a.title || a.url,
+        sub: `${host(a.url)} · auto-archived`,
+        run: () => open(() => unarchive(a, home)),
+        onmenu: () => [
+          { label: home ? `Open in “${home.name}”` : "Open", run: () => unarchive(a, home) },
+          { label: "Copy link", run: () => copy(a.url) },
+          "-",
+          { label: "Remove from archive", danger: true, run: () => dropArchived(a) },
+          { label: "Empty the archive", danger: true, run: emptyArchive },
+        ] }) });
+    }
     for (const s of await chrome.sessions.getRecentlyClosed({ maxResults: 25 })) {
       const at = (s.lastModified || 0) * 1000;
       if (s.tab && hit(s.tab.title, s.tab.url)) {
@@ -764,8 +992,14 @@ async function drawLib() {
           sub: s.window.tabs.map((t) => t.title).slice(0, 3).join(", "), run: () => open(() => chrome.sessions.restore(s.window.sessionId)) }) });
       }
     }
-    nodes = grouped(list, (x) => x.at);
+    nodes = grouped(list.sort((a, b) => b.at - a.at), (x) => x.at);
     if (!list.length) nodes = [el("div", "lempty", q ? "No closed tabs match." : "Tabs you close show up here, so you can bring them back.")];
+    if (!settings.archiveAfter && !q) {
+      const tip = el("button", "ltip", "Tabs you haven't used in a while can be archived for you. ");
+      tip.append(el("b", null, "Set it up"));
+      tip.onclick = customize;
+      nodes.push(tip);
+    }
   }
 
   if (libView === "spaces") {
@@ -779,6 +1013,19 @@ async function drawLib() {
     });
   }
   if (my === libToken) $("#liblist").replaceChildren(...nodes);
+}
+const sameArchived = (a) => (x) => x.url === a.url && x.at === a.at;
+async function dropArchived(a) {
+  const all = await core.getArchive();
+  const i = all.findIndex(sameArchived(a));
+  if (i >= 0) { all.splice(i, 1); await core.saveArchive(all); }
+}
+async function unarchive(a, home) {
+  await dropArchived(a);
+  await core.openInSpace(home || active, winId, a.url);
+}
+async function emptyArchive() {
+  if (await confirmBox("Empty the archive?", "Removes every auto-archived tab from this list. Tabs you closed yourself stay in Chrome's history.", "Empty")) await core.saveArchive([]);
 }
 for (const ev of [chrome.downloads?.onCreated, chrome.downloads?.onChanged, chrome.downloads?.onErased, chrome.sessions?.onChanged]) {
   ev?.addListener(() => { if (!$("#lib").hidden) drawLib(); });
@@ -843,14 +1090,14 @@ async function search(raw) {
   const items = [];
   const gname = (id) => groups.find((g) => g.id === id)?.title;
   for (const t of tabs) {
-    if (m(t.title, t.url)) items.push({ title: t.title, sub: t.pinned ? "Favorite" : gname(t.groupId) || "Tab", url: t.url, icon: t.favIconUrl, run: () => chrome.tabs.update(t.id, { active: true }) });
+    if (m(nameOf(t), t.title, t.url)) items.push({ title: nameOf(t), sub: t.pinned ? "Favorite" : gname(t.groupId) || "Tab", url: t.url, icon: t.favIconUrl, run: () => chrome.tabs.update(t.id, { active: true }) });
   }
   const { root } = await core.folders();
   const linked = new Set(Object.keys(links));
   for (const folder of (await chrome.bookmarks.getSubTree(root))[0].children || []) {
     const space = spaces.find((s) => s.folderId === folder.id);
-    for (const b of folder.children || []) {
-      if (!b.url || linked.has(b.id) || !m(b.title, b.url)) continue;
+    for (const b of core.flatPins(folder.children || [])) {
+      if (linked.has(b.id) || !m(b.title, b.url)) continue;
       items.push({ title: b.title, sub: space ? `Pinned · ${space.name}` : "Favorite", url: b.url,
         run: () => space ? openPin(b, space).then(() => core.setActive(winId, space.id)) : openFav(b) });
     }
@@ -917,17 +1164,20 @@ $("#library").onclick = () => ($("#lib").hidden ? openLib() : closeLib());
 $("#more").innerHTML = svg("down");
 $("#more").onclick = () => $("#main").scrollBy({ top: $("#main").clientHeight * 0.8, behavior: "smooth" });
 $("#main").addEventListener("scroll", updateMore, { passive: true });
-addEventListener("resize", updateMore);
+addEventListener("resize", () => { updateMore(); if (!$("#tour").hidden) placeTour(); });
 $("#libsearch").innerHTML = svg("search");
 $("#libq").addEventListener("input", () => drawLib());
 $("#libq").addEventListener("keydown", (e) => { if (e.key === "Escape") closeLib(); });
 $("#addspace").onclick = () => act(newSpace);
 $("#clear").onclick = () => act(clearToday);
+$("#dupes").onclick = () => act(closeDupes);
+$("#pins").oncontextmenu = (e) => menu(e, [{ label: "New folder", run: () => newFolder() }]);
 dropZone($("#favs"), (d) => dropOnFavs(d));
 dropZone($("#pins"), (d) => dropOnPins(d));
 dropZone($("#today"), (d) => dropOnToday(d, null));
 
 addEventListener("keydown", (e) => {
+  if (!$("#tour").hidden) return tourKey(e);
   const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName);
   if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing)) {
     e.preventDefault();
@@ -965,14 +1215,91 @@ for (const ev of [
 sysDark.addEventListener("change", () => active && render());
 chrome.storage.onChanged.addListener((c, area) => {
   if (area === "session" && c.restored?.newValue) toast(`Reopened ${c.restored.newValue.n} tabs from last time`);
+  if (area === "session" && c.archived?.newValue) { const n = c.archived.newValue.n; toast(`Archived ${n} old tab${n > 1 ? "s" : ""}`, 2600); }
+  if (area === "local" && c.archive && !$("#lib").hidden && libView === "archive") drawLib();
+  if (area === "local" && c.tour?.newValue) wantTour = true; // "Show the tour" in Customize; the redraw that follows starts it
 });
+
+// ---------- welcome tour: first install, or "Show the tour" in Customize ----------
+const KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+const TOUR = [
+  { title: "Welcome to Spaces Plus", text: "Your tabs live in this sidebar now. Take a 20-second look around?", next: "Show me" },
+  { at: "#dock", title: "Spaces", text: "One space for work, one for everything else. Each keeps its own tabs. Press + to add a space, swipe sideways to switch." },
+  { at: "#pins", title: "Pinned tabs", text: "Drag a tab above the line to keep it. Pinned tabs survive restarts. Right-click one to rename it or put it in a folder." },
+  { at: "#url", title: "Find anything", text: `Press ${KEY} to search your tabs, pins and bookmarks, or to type an address.` },
+  { at: "#library", title: "Stay tidy", text: "Close tabs you haven't used in a while? They wait in Archived Tabs, behind this gear, so nothing is lost. Pinned tabs always stay.", pick: true, next: "Done" },
+];
+let step = 0;
+wantTour = !!(await chrome.storage.local.get("tour")).tour;
+function startTour() {
+  closeLib();
+  closePalette();
+  hideMenu();
+  step = 0;
+  $("#tour").hidden = false;
+  drawTour();
+}
+function endTour() {
+  $("#tour").hidden = true;
+  chrome.storage.local.remove("tour");
+}
+function tourStep(to) {
+  if (to >= TOUR.length) return endTour();
+  step = Math.max(0, to);
+  drawTour();
+}
+function tourKey(e) {
+  if (e.key === "Escape") endTour();
+  else if (e.key === "ArrowRight") tourStep(step + 1);
+  else if (e.key === "ArrowLeft") tourStep(step - 1);
+  else if (e.key !== "Enter" && e.key !== "Tab" && e.key !== " ") e.preventDefault(); // shortcuts wait until the tour is closed
+}
+function drawTour() {
+  const s = TOUR[step], card = $("#tourcard");
+  card.replaceChildren(el("h3", null, s.title), el("p", null, s.text));
+  if (s.pick) {
+    const picks = el("div", "picks");
+    for (const [hours, label] of core.ARCHIVE_AFTER.slice(0, 4)) {
+      const b = el("button", settings.archiveAfter === hours ? "on" : "", label);
+      b.onclick = () => { settings.archiveAfter = hours; core.saveSettings(settings); drawTour(); };
+      picks.append(b);
+    }
+    card.append(picks);
+  }
+  const foot = el("div", "tfoot"), dots = el("span", "tdots");
+  TOUR.forEach((_, i) => dots.append(el("i", i === step ? "on" : "")));
+  const skip = el("button", null, step ? "Back" : "Skip"), ok = el("button", "ok", s.next || "Next");
+  skip.onclick = () => (step ? tourStep(step - 1) : endTour());
+  ok.onclick = () => tourStep(step + 1);
+  foot.append(dots, skip, ok);
+  card.append(foot);
+  placeTour();
+  ok.focus();
+}
+// The dark layer has a hole over the thing being described; the card sits under it, or above when there's no room.
+function placeTour() {
+  const t = TOUR[step].at && $(TOUR[step].at), b = t?.getBoundingClientRect();
+  const hole = $("#tourhole"), card = $("#tourcard"), h = card.offsetHeight;
+  const has = b && b.width > 8 && b.height > 8;
+  Object.assign(hole.style, has
+    ? { left: b.left - 3 + "px", top: b.top - 3 + "px", width: b.width + 6 + "px", height: b.height + 6 + "px" }
+    : { left: "50%", top: "42%", width: "0px", height: "0px" });
+  const top = !has ? innerHeight * 0.42 - h / 2 : b.bottom + 12 + h < innerHeight - 8 ? b.bottom + 12 : b.top - h - 12;
+  card.style.top = Math.max(8, top) + "px";
+}
 
 if (docked) {
   // The floating window follows whichever browser window you used last.
-  winId = (await chrome.windows.getLastFocused({ windowTypes: ["normal"] })).id;
+  winId = (await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null))?.id; // none open yet: the focus listener below picks one up
   chrome.windows.onFocusChanged.addListener(async (id) => {
     const w = id > 0 && await chrome.windows.get(id).catch(() => null);
     if (w?.type === "normal" && w.id !== winId) { winId = w.id; queue(); }
+  });
+  // The window being shown closed and focus went elsewhere (to this sidebar, say): show another browser window.
+  chrome.windows.onRemoved.addListener(async (id) => {
+    if (id !== winId) return;
+    const w = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+    if (w) { winId = w.id; queue(); }
   });
 } else winId = (await chrome.windows.getCurrent()).id;
 queue();

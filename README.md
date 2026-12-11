@@ -27,12 +27,18 @@ Arc isn't getting new features anymore, and its sidebar is the part people miss 
 | 🗂 **Spaces** | Group tabs into spaces such as Work, Study and Life. Each space can have any colour and an emoji icon. Drag spaces to reorder them. |
 | 📌 **Pinned tabs** | Each space keeps its own pinned tabs. They're saved as bookmarks, so they survive restarts and reinstalls, and they sync if you sync bookmarks. |
 | ⭐ **Favorites** | A row of big icons at the top that stays the same in every space. |
+| 📁 **Folders** | Group pinned tabs into folders. Drop a tab on a folder to file it, click the folder to fold it away. |
+| ✏️ **Rename tabs** | Double-click any tab or pinned tab and type your own name. |
 | 🪟 **Split view** | Drop one tab onto another to show them side by side (Chrome 155+). |
 | ⌘ **Command bar** | `Cmd/Ctrl+K` or `/` searches every tab, pinned tab, favorite and bookmark. |
 | 💤 **Tab sleep** | Tabs in other spaces go to sleep and free their memory. Tabs playing audio are never put to sleep. |
+| 🧹 **Auto-archive** | Optional. Tabs you haven't used in 12 hours, a day, a week or a month close on their own and wait in Archived Tabs. Pinned tabs always stay. |
+| 👯 **Duplicates** | One click closes tabs that are open twice in a space. |
+| 🔊 **Now playing** | A tab playing sound while you're elsewhere shows at the bottom. Click to jump back, or mute it. |
 | 📐 **Any width** | Shrink it to a 48px strip of icons or widen it to a full sidebar. Use it as a floating window or a side panel. |
 | 🎨 **Your look** | Colours, sizes, rounded corners, light, dark and automatic themes. |
-| 📚 **Library** | Downloads grouped by day, plus recently closed tabs. |
+| 📚 **Library** | Downloads grouped by day, plus recently closed and auto-archived tabs. |
+| 👋 **Welcome tour** | A 20-second look around on first install. Replay it from Customize. |
 | 🔁 **Move browsers** | Export everything to one file and import it in another browser. |
 
 ### Shortcuts
@@ -46,11 +52,11 @@ Arc isn't getting new features anymore, and its sidebar is the part people miss 
 
 ## Screenshots
 
-| Spaces | Split view |
+| Folders and rename | Tidies itself |
 |---|---|
-| ![Spaces](store/screenshots/2-spaces.png) | ![Split view](store/screenshots/3-split-view.png) |
-| **Any width** | **Find anything** |
-| ![Any width](store/screenshots/4-any-width.png) | ![Command bar](store/screenshots/5-find-anything.png) |
+| ![Folders for pinned tabs](store/screenshots/2-folders.png) | ![Auto-archive and duplicates](store/screenshots/3-tidy.png) |
+| **Split view and playing bar** | **Everything else** |
+| ![Split view](store/screenshots/4-split-view.png) | ![All the other features](store/screenshots/5-everything-else.png) |
 
 ## Install
 

@@ -1,0 +1,112 @@
+<!doctype html>
+<!-- Dev preview: runs the real sidebar against a fake, in-memory Chrome. Serve the repo root and open /tools/preview.html
+     (add ?tour for the welcome tour, ?dark for dark mode, ?page=customize for the Customize page). Nothing here ships in the extension. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spaces Plus preview</title>
+<link rel="stylesheet" href="../extension/panel.css">
+<script>
+const Q = new URLSearchParams(location.search);
+const L = [];
+const ev = () => { const fs = []; L.push(fs); return { addListener: (f) => fs.push(f), removeListener: () => {}, fire: (...a) => fs.forEach((f) => f(...a)) }; };
+const anyEv = ev(); // every stubbed event shares one "something changed" signal
+const poke = (...a) => anyEv.fire(...a);
+const store = { local: { settings: { look: 4, modeV: 1, theme: Q.has("dark") ? "dark" : "light" }, tour: Q.has("tour") || undefined,
+  archive: [{ url: "https://news.ycombinator.com/", title: "Hacker News", space: "s1", at: Date.now() - 3 * 864e5 }] }, session: {} };
+const area = (a) => ({
+  get: async (k) => (k == null ? { ...store[a] } : { [k]: store[a][k] }),
+  set: async (o) => { const c = {}; for (const k in o) { c[k] = { oldValue: store[a][k], newValue: o[k] }; store[a][k] = structuredClone(o[k]); } storeEv.fire(c, a); },
+  remove: async (k) => { for (const x of [].concat(k)) delete store[a][x]; storeEv.fire({}, a); },
+});
+const storeEv = ev();
+// bookmarks: a flat table with parentId, kept in order by index
+let bid = 10;
+const bm = [{ id: "0" }, { id: "2", parentId: "0", title: "Other" }];
+const kidsOf = (id) => bm.filter((b) => b.parentId === id).sort((a, b) => a.index - b.index);
+const reindex = (id) => kidsOf(id).forEach((b, i) => (b.index = i));
+const node = (b, deep) => ({ ...b, ...(b.url ? {} : deep ? { children: kidsOf(b.id).map((k) => node(k, true)) } : {}) });
+const mk = (parentId, title, url, index) => {
+  const b = { id: String(bid++), parentId, title, url, index: index ?? 1e9 };
+  if (index != null) kidsOf(parentId).forEach((k) => k.index >= index && k.index++);
+  bm.push(b); reindex(parentId); return b;
+};
+const bookmarks = {
+  getTree: async () => [node(bm[0], true)],
+  getSubTree: async (id) => [node(bm.find((b) => b.id === id), true)],
+  getChildren: async (id) => kidsOf(id).map((b) => node(b)),
+  get: async (ids) => [].concat(ids).map((id) => { const b = bm.find((x) => x.id === id); if (!b) throw new Error("no bookmark"); return node(b); }),
+  create: async (o) => { const b = mk(o.parentId, o.title, o.url, o.index); poke(); return node(b); },
+  update: async (id, o) => { Object.assign(bm.find((b) => b.id === id), o); poke(); },
+  move: async (id, { parentId, index }) => {
+    const b = bm.find((x) => x.id === id), from = b.parentId;
+    b.parentId = parentId ?? from;
+    b.index = index == null ? 1e9 : index - 0.5; // lands in front of whatever sits at that index
+    reindex(from); reindex(b.parentId); poke();
+  },
+  remove: async (id) => { const i = bm.findIndex((b) => b.id === id); const p = bm[i].parentId; bm.splice(i, 1); reindex(p); poke(); },
+  removeTree: async (id) => { for (const k of kidsOf(id)) await bookmarks.removeTree(k.id); await bookmarks.remove(id); },
+  search: async () => [],
+  onCreated: anyEv, onRemoved: anyEv, onChanged: anyEv, onMoved: anyEv,
+};
+let tid = 100;
+const H = 36e5;
+let tabs = [
+  { title: "Inbox (3) - Mail", url: "https://mail.example.com/inbox", groupId: 1 },
+  { title: "Roadmap Q1 - Docs", url: "https://docs.example.com/roadmap", groupId: 1 },
+  { title: "Pull requests · spaces-plus", url: "https://github.com/pulls", groupId: 1, active: true },
+  { title: "Lo-fi beats to focus to", url: "https://music.example.com/lofi", groupId: 1, audible: true },
+  { title: "MDN: Array.prototype.flatMap()", url: "https://developer.mozilla.org/flatMap", groupId: 1 },
+  { title: "MDN: Array.prototype.flatMap()", url: "https://developer.mozilla.org/flatMap", groupId: 1 },
+  { title: "Pull requests · spaces-plus", url: "https://github.com/pulls", groupId: 1 },
+  { title: "Weekend trip ideas", url: "https://maps.example.com/trip", groupId: 2 },
+].map((t, i) => ({ id: tid++, index: i, windowId: 1, pinned: false, mutedInfo: { muted: false }, lastAccessed: Date.now() - i * H, ...t }));
+const groups = [{ id: 1, title: "Work", color: "purple", windowId: 1 }, { id: 2, title: "Life", color: "green", windowId: 1 }];
+const root = mk("2", "Spaces Plus"), favs = mk(root.id, "★ Favorites");
+const work = mk(root.id, "Work"), life = mk(root.id, "Life");
+mk(favs.id, "Calendar", "https://calendar.example.com/"); mk(favs.id, "Chat", "https://chat.example.com/");
+mk(work.id, "Inbox", "https://mail.example.com/inbox");
+const design = mk(work.id, "Design");
+mk(design.id, "Figma file", "https://figma.example.com/file"); mk(design.id, "Brand colours", "https://brand.example.com/");
+mk(work.id, "Docs", "https://docs.example.com/");
+store.local.spaces = [{ id: "s1", name: "Work", color: "purple", folderId: work.id }, { id: "s2", name: "Life", color: "green", folderId: life.id, icon: "🌿" }];
+store.local.openFolders = [design.id];
+store.local.greyFixed = true;
+const reidx = () => tabs.forEach((t, i) => (t.index = i));
+window.chrome = {
+  storage: { local: area("local"), session: area("session"), onChanged: storeEv },
+  runtime: { getURL: (p) => "about:blank#" + p, openOptionsPage: () => console.log("openOptionsPage"), sendMessage: async () => {} },
+  bookmarks,
+  windows: { getCurrent: async () => ({ id: 1 }), getLastFocused: async () => ({ id: 1 }), update: async () => {}, get: async () => ({ id: 1, type: "normal" }), onFocusChanged: ev() },
+  tabs: {
+    query: async () => tabs.map((t) => structuredClone(t)),
+    get: async (id) => structuredClone(tabs.find((t) => t.id === id)),
+    create: async (o) => { const t = { id: tid++, windowId: 1, groupId: -1, pinned: !!o.pinned, title: o.url ? new URL(o.url).hostname : "New Tab", url: o.url || "chrome://newtab/", mutedInfo: { muted: false }, lastAccessed: Date.now() };
+      if (o.active !== false) tabs.forEach((x) => (x.active = false)), (t.active = true); tabs.push(t); reidx(); poke(); return structuredClone(t); },
+    update: async (id, o) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error("No tab with id: " + id);
+      if (o.active) tabs.forEach((x) => (x.active = false));
+      if ("muted" in o) t.mutedInfo = { muted: o.muted };
+      const { muted, ...rest } = o; Object.assign(t, rest); poke(); },
+    remove: async (ids) => { ids = [].concat(ids); tabs = tabs.filter((t) => !ids.includes(t.id)); reidx(); poke(); },
+    move: async (id, { index }) => { const i = tabs.findIndex((t) => t.id === id); const [t] = tabs.splice(i, 1); tabs.splice(index, 0, t); reidx(); poke(); },
+    group: async ({ tabIds, groupId }) => { tabs.forEach((t) => [].concat(tabIds).includes(t.id) && (t.groupId = groupId)); poke(); return groupId; },
+    duplicate: async (id) => { const t = tabs.find((x) => x.id === id); tabs.push({ ...structuredClone(t), id: tid++, active: false }); reidx(); poke(); },
+    discard: async (id) => { tabs.find((t) => t.id === id).discarded = true; poke(); },
+    reload: async () => {}, goBack: async () => {}, goForward: async () => {},
+    onCreated: anyEv, onRemoved: anyEv, onUpdated: anyEv, onActivated: anyEv, onMoved: anyEv, onAttached: anyEv, onDetached: anyEv, onReplaced: anyEv,
+  },
+  tabGroups: { query: async () => groups.map((g) => ({ ...g })), get: async (id) => groups.find((g) => g.id === id), update: async (id, o) => { Object.assign(groups.find((g) => g.id === id), o); poke(); },
+    onCreated: anyEv, onUpdated: anyEv, onRemoved: anyEv, onMoved: anyEv },
+  downloads: { search: async () => [], onCreated: ev(), onChanged: ev(), onErased: ev() },
+  sessions: { getRecentlyClosed: async () => [{ lastModified: Date.now() / 1000 - 600, tab: { title: "Closed by hand", url: "https://example.com/closed", sessionId: "x" } }], restore: async () => {}, onChanged: ev() },
+  search: { query: async () => {} },
+};
+window.fake = { tabs: () => tabs, bm, store, poke }; // for poking from the console
+</script>
+<script type="module">
+  const page = Q.get("page") || "panel"; // ?page=customize shows the Customize page instead
+  const doc = new DOMParser().parseFromString(await (await fetch(`../extension/${page}.html`)).text(), "text/html");
+  doc.querySelectorAll("script").forEach((s) => s.remove());
+  if (page !== "panel") document.head.querySelector("link").replaceWith(...doc.head.querySelectorAll("style"));
+  document.body.innerHTML = doc.body.innerHTML;
+  await import(`../extension/${page}.js`);
+</script>

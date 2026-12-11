@@ -31,14 +31,16 @@ export const DEFAULTS = {
   // sidebar
   mode: "window", dockWidth: 240,
   // what to show
-  showNav: true, showUrl: true, showFavs: true, showHead: true, showNew: true, showClear: true, showDock: true, showHints: true,
+  showNav: true, showUrl: true, showFavs: true, showHead: true, showNew: true, showClear: true, showDock: true, showHints: true, showMedia: true,
   // sizes
   fontSize: 13.5, rowHeight: 36, favSize: 54, radius: 10, pad: 10,
   // look
   theme: "auto", tint: 30, background: "gradient", dockStyle: "auto", bgMode: "space", bgColor: "#e6e1f4",
   // behaviour
   sleepOnSwitch: true, autoGroup: true, restoreTabs: true,
+  archiveAfter: 0, // hours a tab may sit unused before it is archived; 0 = never
 };
+export const ARCHIVE_AFTER = [[0, "Never"], [12, "12 hours"], [24, "1 day"], [168, "7 days"], [720, "30 days"]];
 export async function getSettings() {
   const saved = await get(local, "settings", {});
   if (saved.modeV !== 1) { // v4.1: floating sidebar on the left became the default
@@ -56,6 +58,18 @@ export async function getSettings() {
 export const saveSettings = (s) => put(local, "settings", s);
 export const setLastTab = (spaceId, tabId) => put(session, "last:" + spaceId, tabId);
 export const setActive = (winId, id) => put(session, "active:" + winId, id);
+
+// Tabs closed by auto-archive, newest first: { url, title, space, at }.
+// ponytail: one flat list capped at 300; older entries fall off the end.
+export const getArchive = () => get(local, "archive", []);
+export const saveArchive = (a) => put(local, "archive", a.slice(0, 300));
+
+// A space's pinned tabs as a tree: a pin is { id, title, url }, a folder is { id, title, children }.
+export async function pinTree(folderId) {
+  if (!folderId) return [];
+  return (await chrome.bookmarks.getSubTree(folderId).catch(() => []))[0]?.children || [];
+}
+export const flatPins = (nodes) => nodes.flatMap((n) => (n.url ? [n] : flatPins(n.children || [])));
 
 // A space's colour: a custom hex if set, else its Chrome group colour.
 export const spaceHex = (s) => s?.hex || COLORS[s?.color]?.dot || COLORS.grey.dot;
@@ -155,7 +169,7 @@ async function wipe() {
   const { root } = await folders();
   await chrome.bookmarks.removeTree(root).catch(() => {});
   cache = null;
-  await local.remove(["spaces", "backup"]);
+  await local.remove(["spaces", "backup", "archive", "openFolders"]);
   const keep = ["dock", "resetting"]; // the floating window stays open
   await session.remove(Object.keys(await session.get(null)).filter((k) => !keep.includes(k)));
 }
@@ -294,8 +308,9 @@ export function sleepWhenReady(id) {
 
 // ---------- move to another browser: one backup file ----------
 const REAL_URL = /^(https?|file):/;
-const marks = async (folderId) => (await chrome.bookmarks.getChildren(folderId).catch(() => []))
-  .filter((b) => b.url).map((b) => ({ title: b.title, url: b.url }));
+// Pinned tabs for the backup file. A folder of pins is { title, children }.
+const pack = (nodes) => nodes.map((b) => (b.url ? { title: b.title, url: b.url } : { title: b.title, children: pack(b.children || []) }));
+const marks = async (folderId) => pack(await pinTree(folderId));
 
 export async function exportAll() {
   const [spaces, settings, { favs }, tabs, groups] = await Promise.all([
@@ -321,8 +336,15 @@ export async function importAll(data, winId) {
   const spaces = await getSpaces();
   const { root, favs } = await folders();
   const addMarks = async (folderId, list = []) => {
-    const have = new Set((await marks(folderId)).map((b) => b.url));
-    for (const b of list) if (REAL_URL.test(b.url) && !have.has(b.url)) await chrome.bookmarks.create({ parentId: folderId, title: b.title, url: b.url });
+    const here = await chrome.bookmarks.getChildren(folderId).catch(() => []);
+    for (const b of list) {
+      if (Array.isArray(b?.children)) { // a folder of pinned tabs: same name = same folder
+        const f = here.find((x) => !x.url && x.title === b.title) || await chrome.bookmarks.create({ parentId: folderId, title: b.title || "Folder" });
+        await addMarks(f.id, b.children);
+      } else if (REAL_URL.test(b?.url) && !here.some((x) => x.url === b.url)) {
+        await chrome.bookmarks.create({ parentId: folderId, title: b.title, url: b.url });
+      }
+    }
   };
   if (data.settings && typeof data.settings === "object") await saveSettings({ ...(await getSettings()), ...data.settings });
   await addMarks(favs, data.favorites);
